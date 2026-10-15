@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.cache/
+.env
+.env.*
+!.env.example
+coverage/
+test-results/
+playwright-report/
+blob-report/
+*.tsbuildinfo
+.vite/
+~$*
+.DS_Store
+
+# Claude Code per-user settings
+.claude/settings.local.json
