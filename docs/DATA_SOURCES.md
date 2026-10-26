@@ -15,6 +15,8 @@ Freshness per source is shown in the status bar: Live, Cached (with date), Unava
 | OSM Overpass API | Neighbour buildings, land use, roads, water, green, sensitive receptors | `https://overpass-api.de/api/interpreter` | No | Fair use: few heavy queries; cache everything | © OpenStreetMap contributors (ODbL) |
 | Cesium ion: Google Photorealistic 3D Tiles (asset 2275207) | 3D basemap | via `Cesium.createGooglePhotorealistic3DTileset()` | Ion token | Ion free tier; Google root-tile sessions (3 h each); avoid reload loops | Google logo and data attributions shown through Cesium credits |
 | Cesium ion: World Terrain + OSM Buildings | Fallback basemap | Cesium ion | Ion token | Ion free tier | Cesium; © OpenStreetMap contributors |
+| Cesium ion: Google geocoding | Address search in the import dialog while Google 3D tiles show (Google's tile terms require Google geocoding with them) | `Cesium.IonGeocoderService` with `IonGeocodeProviderType.GOOGLE` | Ion token | Ion free tier; searches run on Enter only | "Search by Google" under the results |
+| OpenStreetMap Nominatim | Address search on the OpenStreetMap basemap (server route `/api/geocode`) | `https://nominatim.openstreetmap.org/search` | No | Usage policy: at most 1 request/s, identifying User-Agent, cached, no search-as-you-type; limited to India | © OpenStreetMap contributors (Nominatim) |
 | CEA CO2 Baseline Database v21.0 | Grid emission factor 0.710 tCO2/MWh (FY 2024-25) | Constant | — | — | Central Electricity Authority, Government of India |
 
 ### Request parameters (Open-Meteo)
@@ -33,7 +35,7 @@ Freshness per source is shown in the status bar: Live, Cached (with date), Unava
 
 | Source | Would provide | Replacement used now |
 |---|---|---|
-| ISRIC SoilGrids v2 | Clay/sand/silt %, bulk density | Clay 20%, bulk density 1.5 g/cm³ (editable, flagged [verify]) |
+| ISRIC SoilGrids v2 | Clay/sand/silt %, bulk density | Not needed since D-025: AP-42 13.2.5 wind erosion uses a threshold friction velocity (overburden 1.02 m/s, or a site sieve test) instead of soil texture |
 | OpenAQ v3 (CPCB stations) | Validation of CAMS background | None; methodology states CAMS is unvalidated at this site |
 | NASA POWER | Solar climatology cross-check | None |
 | ESA WorldCover | Land-cover gap filling | "Urban mixed paved" default class |

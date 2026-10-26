@@ -13,13 +13,17 @@ and the user's manual checklist. Bugs go to `docs/BUGS.md` and are fixed before 
 | Schedule | Month → phase at boundaries 3/4, 15/16, 24 | as stated | 0 | done |
 | Gaussian plume | Briggs urban D, Q = 1 g/s, u = 1 m/s, x = 100 m, ground source and receptor on centreline | σy ≈ 15.69 m, σz ≈ 13.79 m, C ≈ 1,471 µg/m³ | 2 | |
 | AP-42 13.2.4 | U = 3 m/s, M = 2% | E_PM10 = 0.35 × 0.0016 × (3/2.2)^1.3 ≈ 8.38 × 10⁻⁴ kg/Mg | 2 | |
-| Fécan | clay 20% | w′ = 0.0014·400 + 3.4 = 3.96% | 2 | |
+| AP-42 13.2.5 Example 2 | flat area, fastest mile 14.6 m/s, u*t 0.54 m/s, 670 m² | u* 0.77 m/s, P 8.82 g/m², 3.0 kg PM10 | 4 | done |
+| AP-42 13.2.5 Example 1 | u*t 1.12 m/s, u* 1.23 / 1.27 / 1.31 m/s | P 3.45 / 5.06 / 6.84 g/m² | 4 | done |
+| Erosion event (demo defaults) | u⁺10 11.52 m/s, u*t 1.02 m/s, 300 m² pile | flat 0; pile 0.9 regime 7.855 g PM10 | 4 | done |
 | AP-42 13.2.2 | s = 8.5%, W = 20 t (hand-calculated in the test file) | PM10 lb/VMT | 2 | |
 | Stability class | Table cases (day strong < 2 m/s → A; night ≤ 3/8, 2–3 m/s → F) | as table | 2 | |
 | UTCI | Ta 25 °C, Tmrt 25 °C, v 1.0 m/s, RH 50% | ≈ 24.6 °C | 3 | |
 | Solar position | Site, 21 June 12:00 IST vs NOAA calculator | within 0.5° | 1 | |
 | Azimuth conversion | compass 0° (north facade) → Open-Meteo 180; 90° → −90; 180° → 0 | as stated | 2 | |
 | Embodied carbon | Hand-calculated quantity × factor for one material | as calculated | 3 | |
+| Import helpers | DMS 28° 24′ 21.6″ → 28.406°; hull, simplify, nearest edge, WWR 60 m² ÷ (20 m × 10 m) = 0.3 | as stated | 4 | done |
+| IFC import | fixtures/import/synthetic-block.ifc: 3 floors × 3.5 m (mm units), 1 basement 3 m, 20 × 10 m, windows 3.6 + 1.8 m², 160 m³ concrete, true north 30° | as stated | 4 | done |
 | Report validator | Rejects a sentence containing a number absent from the payload | rejected | 4 | |
 
 ## E2E (Playwright, Chromium)

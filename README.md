@@ -48,6 +48,46 @@ pnpm test        # unit tests (models, report validator)
 pnpm test:e2e    # Playwright end-to-end (needs pnpm dev running or starts it)
 pnpm lint && pnpm typecheck
 pnpm snapshot:demo   # refresh fixtures/demo from the live APIs
+pnpm build:vercel    # production build into .vercel/output (what Vercel runs)
 ```
+
+## Import your building
+
+Project → **Import model** opens the import dialog. An IFC file (.ifc, IFC2x3 or IFC4) gives the floors, floor
+height, basements, footprint, window-to-wall ratios, concrete volume and, if the file has them, the site
+coordinates; check them, then place the building by address search or latitude/longitude (India only) and line it up
+with the rotation slider. .glb, .gltf and .obj files import as a mesh (you type the floors and floor height). Revit,
+Archicad, SketchUp and AutoCAD files show how to export IFC. The file is read in your browser and never uploaded.
+"Use demo building" in the same dialog switches back. Details: `docs/MODELS.md` A.6.
+
+## Deploy to Vercel
+
+One Vercel project serves the web app as static files and the API (`/api/*`) as one Node function, built with the
+Build Output API by `scripts/build-vercel.mjs` (D-026). PDF export uses `@sparticuz/chromium` 153, the
+Lambda-sized build of the Chromium that Playwright 1.63 drives.
+
+1. **Import the repo** at https://vercel.com/new (GitHub `Lakshya-0601/Envelope`). Leave the framework preset as
+   *Other* and the root directory as the repo root: `vercel.json` sets the install and build commands.
+2. **Environment variables** (Project → Settings → Environment Variables, Production and Preview):
+
+   | Name | Needed for | Notes |
+   |---|---|---|
+   | `CESIUM_ION_TOKEN` | Google 3D tiles | On ion, add the Vercel domain(s) to the token's allowed URLs, or the map falls back to OpenStreetMap |
+   | `GEMINI_API_KEY` | Report narrative (first choice) | Server-side only |
+   | `GEMINI_MODEL` | Optional | Default `gemini-3.5-flash`, with built-in fallbacks |
+   | `GROQ_API_KEY` | Report narrative (fallback) | Server-side only |
+   | `GROQ_MODEL` | Optional | Default `openai/gpt-oss-120b` |
+   | `REPORT_RATE_LIMIT`, `REPORT_RATE_WINDOW_MIN` | Optional | Reports per visitor per window; default 5 per 10 min |
+   | `SITE_DATA_RATE_LIMIT` | Optional | Site-data requests per visitor per window; default 60 |
+
+   Without the LLM keys the report still exports, written by the deterministic template.
+3. **Deploy.** Check `https://<your-domain>/api/health`: every key you set should show `true` (values are never
+   returned). Then export a report once; the first export after an idle period takes 5–10 s longer while Chromium
+   unpacks.
+
+Limits to know: report requests are capped at 4 MB (map snapshots are downscaled to 1,600 px for this), the function
+may run up to 120 s (LLM narrative budget 80 s, then the template takes over), and rate limits (Vercel only; off in local runs) are per function
+instance, so they are a guard against quota abuse rather than an exact global limit. Live API responses are cached in
+the function's temp directory; the committed `fixtures/demo` snapshot is the fallback when live data fails.
 
 Project rules and architecture: `CLAUDE.md`. Decisions and known issues: `docs/DECISIONS.md`, `docs/BUGS.md`.

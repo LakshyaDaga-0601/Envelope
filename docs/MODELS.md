@@ -15,8 +15,9 @@ brief, still to be checked; `to source` = value not set yet, to be chosen from t
 
 ## A.0 Assessment scope (construction phase)
 
-- **Period:** the construction programme only. Default 24 months: excavation 3, structure 12, finishing 9
-  (HANDOVER A.2.1, editable). The finished building's operation is out of scope.
+- **Period:** the construction programme only, derived from the building (A.5.2) unless the user overrides it. For the
+  demo building (12 floors + 1 basement) it is 21 months: excavation 1, structure 11, finishing 9. The finished
+  building's operation is out of scope. (HANDOVER A.2.1 suggested a fixed 3 + 12 + 9; D-020 replaced it.)
 - **Weather year:** hourly ERA5 data for the last complete calendar year is the typical-year proxy. Construction
   month *m* maps to calendar month ((start month + m − 2) mod 12) + 1 of that year. Default start month: January.
 - **Building state by month:** excavation, then floors rising linearly through the structure phase
@@ -25,7 +26,7 @@ brief, still to be checked; `to source` = value not set yet, to be chosen from t
   working hours; wind erosion of exposed surfaces occurs at any hour.
 - **Time modes:** *Worst dust day* (the day with the highest 24 h site increment at the worst receptor), *Hottest day*
   (P99 of daily max temperature), *Live* (next 5 days, Open-Meteo forecast), *Whole construction period* (statistics
-  over the 24-month programme).
+  over the programme).
 - **Mitigated vs baseline:** baseline = no mitigation measures; mitigated = the enabled set. Both are always computed.
 
 ## A.1 Shared inputs and geometry
@@ -58,7 +59,7 @@ Surface classes (defaults **[verify]** against Oke et al. 2017, *Urban Climates*
 | Asphalt / road | 0.10 | 0.95 | 0.00 | 0.40 | 0.05 | No |
 | Concrete paving | 0.25 | 0.92 | 0.00 | 0.35 | 0.05 | No |
 | Roof, conventional | 0.20 | 0.90 | 0.00 | 0.20 | — | No |
-| Bare soil / construction site | 0.25 | 0.93 | 0.10 (varies with soil moisture) | 0.30 | 0.01 | Yes |
+| Bare soil / construction site | 0.25 | 0.93 | 0.10 (fixed; soil-moisture dependence not implemented yet) | 0.30 | 0.01 | Yes |
 | Grass | 0.23 | 0.96 | 0.50 | 0.15 | 0.03 | No |
 | Trees | 0.15 | 0.97 | 0.60 | 0.10 | 1.0 | No |
 | Water | 0.08 | 0.97 | 0.90 | 0.50 | 0.001 | No |
@@ -78,18 +79,23 @@ Each construction phase sets active area, exposed area, material throughput, hau
 1. **General construction activity** (WRAP Fugitive Dust Handbook, 2006): PM10 = 0.11 short tons/acre/month for
    general construction, 0.42 for active large-scale earthmoving **[verify]**. Conversion: 1 short ton/acre/month
    = 2.2417 Mg/ha/month. Spread evenly over working hours. PM2.5 = 0.10 × PM10 **[verify]**.
-2. **Wind erosion of exposed soil and stockpiles:**
-   - Friction velocity (neutral log law): u* = κ·U10 / ln(10/z0), κ = 0.4, z0 from land cover.
-   - Dry threshold u*t0 by material (AP-42 13.2.5, Table 13.2.5-2); default 0.30 m/s for disturbed soil **[verify]**.
-   - Moisture correction (Fécan et al., 1999): w′ = 0.0014·clay² + 0.17·clay (clay in %, w′ in % gravimetric);
-     w = 100·θv·ρw/ρb (θv from soil moisture, ρb = 1.5 g/cm³ default; SoilGrids deferred);
-     if w > w′: u*t = u*t0·[1 + 1.21·(w − w′)^0.68]^0.5, else u*t = u*t0.
-   - Horizontal saltation flux (White, 1979): Q = C·(ρa/g)·u*³·(1 + u*t/u*)·(1 − (u*t/u*)²) for u* > u*t, else 0;
-     C = 2.61, ρa = p/(R_d·T).
-   - Vertical dust flux (Marticorena & Bergametti, 1995): F = α·Q, α (cm⁻¹) = 10^(0.134·clay% − 6); ×100 for m⁻¹.
-   - PM10 = f_PM10 × F, default f_PM10 = 0.5 **[verify]**; PM2.5 = 0.15 × PM10 **[verify]**.
-   - Emission = F × exposed area × (1 − control efficiency). Zero when precipitation in the hour > 0.25 mm.
-   - Default soil clay content 20% **[verify]** (SoilGrids lookup deferred; editable in Assumptions).
+2. **Wind erosion of exposed soil and stockpiles** (AP-42 Section 13.2.5, Industrial Wind Erosion, 11/06; D-025):
+   - Emission per disturbance period: E = k·P·A (AP-42 eq. 2) with k_PM10 = 0.5, k_PM2.5 = 0.075 (cited).
+   - Erosion potential of a dry, exposed surface: P = 58·(u* − u*t)² + 25·(u* − u*t) g/m², P = 0 for u* ≤ u*t (eq. 3, cited).
+   - Flat exposed soil: u* = 0.053·u⁺10, u⁺10 = fastest mile at 10 m (eq. 4, z0 = 0.5 cm, cited).
+   - Stockpiles (conical): subareas by surface/approach wind ratio us/ur of 0.2, 0.6 and 0.9 covering 40%, 48% and 12%
+     of the pile surface (Table 13.2.5-3, pile A); u* = 0.10·(us/ur)·u⁺10 (eqs. 6–7, cited).
+   - Threshold u*t = 1.02 m/s, overburden (Table 13.2.5-2, cited), the closest listed disturbed soil. Replace it with a
+     sieve test of the site soil (Table 13.2.5-1: 1.00, 0.76, 0.58, 0.43 m/s for aggregate modes of 3, 1.5, 0.75 and
+     0.375 mm). AP-42 values are for dry surfaces; there is no separate moisture correction.
+   - Disturbance: the active site is disturbed daily (N = 365), so each calendar day is one period. The fastest mile
+     of the day is estimated as the day's highest dry-hour (precipitation ≤ 0.25 mm) mean U10 × 1.2 (Durst gust factor
+     for ~2 min averaging, the fastest-mile duration AP-42 gives) **[verify]**. ERA5 has no fastest mile; its 3 s gusts
+     would overstate it (AP-42: "peak winds can significantly exceed the daily fastest mile").
+   - The event's mass is released in that windiest dry hour. AP-42 warns its events are intermittent and not steady
+     rates for dispersion models; one-hour release is the screening simplification.
+   - Exposed area: whole plot in excavation, plot minus footprint afterwards; stockpile area editable. Wind barriers
+     (−50%) act on both; covers (−90%) on stockpiles.
 3. **Material handling** (AP-42 13.2.4, eq. 1): E (kg/Mg) = k × 0.0016 × (U/2.2)^1.3 / (M/2)^1.4;
    k_PM10 = 0.35, k_PM2.5 = 0.053; U = wind speed (m/s); M = material moisture (%, default 2).
    Throughput from concrete and aggregate quantities (A.4.1) over the structure phase.
@@ -138,8 +144,8 @@ C = Q/(π·u·σy·σz) = 1/(π·15.69·13.79) g/m³ = 1,471 µg/m³.
 
 ### A.2.3 Dust susceptibility index (DSI, 0–100, transparent heuristic)
 
-DSI = 35% × min(1, period-mean background PM10 / 60) + 25% × min(1, dust-event hours / 500) + 20% × share of hours
-with u* > u*t on upwind erodible land + 20% × share of dry days (precip < 1 mm). Weights editable; labelled
+DSI = 35% × min(1, period-mean background PM10 / 60) + 25% × min(1, dust-event hours / 500) + 20% × share of days
+with a wind-erosion event (A.2.1 item 2, per unit area) + 20% × share of dry days (precip < 1 mm). Weights editable; labelled
 "heuristic" in the UI and report. Dust-event hour: CAMS `dust` > 100 µg/m³ **[verify threshold]**.
 
 ### A.2.4 PV soiling
@@ -166,8 +172,8 @@ heat-stress risk** (working hours with UTCI > 32 °C, i.e. strong heat stress or
    (projected-area factor for a standing person, f_p ≈ 0.308·cos(h·(1 − h²/48402)), sun altitude h in degrees),
    diffuse (·SVF) and ground-reflected (α_ground·K↓); longwave from sky (L↓), ground (εσTs⁴) and walls;
    a_k = 0.70, ε_p = 0.97; Tmrt = [S_str/(ε_p·σ)]^0.25 − 273.15.
-6. **UTCI:** `utci(tdb, tr, v, rh)` from jsthermalcomfort (CBE port of pythermalcomfort); pedestrian wind v10 = U10
-   scaled for urban roughness, clamped to 0.5–17 m/s; validity ranges enforced, out-of-range cells flagged.
+6. **UTCI:** `utci(tdb, tr, v, rh)` from jsthermalcomfort (CBE port of pythermalcomfort); wind v10 = ERA5 U10 as is
+   (no reduction for site sheltering yet), clamped to 0.5–17 m/s; validity ranges enforced, out-of-range cells flagged.
    Categories: > 46 extreme, 38–46 very strong, 32–38 strong, 26–32 moderate heat stress, 9–26 no thermal stress.
    **Reference test:** UTCI(Ta 25 °C, Tmrt 25 °C, v 1.0 m/s, RH 50%) ≈ 24.6 °C (pythermalcomfort documentation).
 7. **Working hours at risk:** count of working hours (A.0) over the programme with UTCI > 32 °C at the site
@@ -214,7 +220,7 @@ built (checkpoint 2 dust, checkpoint 3 heat and GHG).
 
 | Parameter | Default | Unit | Source | Status |
 |---|---|---|---|---|
-| Construction programme | 3 + 12 + 9 | months | HANDOVER A.2.1 | [verify] (editable) |
+| Construction programme | derived (A.5.2); 1 + 11 + 9 for the demo building | months | A.5.2 | [verify] (editable) |
 | Working hours | 08:00–20:00 | local time | HANDOVER A.2.1 | [verify] (editable) |
 | CEA grid emission factor | 0.710 | tCO2/MWh | CEA CO2 Baseline Database v21.0, FY 2024-25 | [verify] |
 | NAAQS 2009 PM10 / PM2.5 limits | 100, 60 / 60, 40 | µg/m³ | CPCB NAAQS 2009 | [verify] |
@@ -249,3 +255,30 @@ built (checkpoint 2 dust, checkpoint 3 heat and GHG).
 | Finishing share of structure | 0.75 | – | HANDOVER A.2.1 ratio (9 ÷ 12 months) | [verify] |
 | Working days per month | to source | days | 6-day week practice | to source |
 | Transport distances (concrete, steel, aggregate, masonry, glass) | to source | km | Site-specific | to source |
+
+## A.6 Building import (D-027)
+
+An uploaded model becomes the same `BuildingSpec` as `fixtures/demo/building.json`; every model, the map and the
+report run from it unchanged. Parsing happens in the browser (web-ifc in a Web Worker); nothing is uploaded.
+
+| Spec field | From an IFC file | Rule |
+|---|---|---|
+| floors | `IfcBuildingStorey` with elevation ≥ 0 | Storeys named like roof levels (roof, terrace, parapet, mumty, OHT, machine room) and storeys without elements are not counted; both are listed as warnings |
+| floorToFloorM | Storey `Elevation` × length unit | Median gap between counted storeys and the next level above |
+| Basements assumption | Storeys with elevation < 0 | Count and mean depth per storey set the Basements and Basement depth assumptions (they drive excavation volume, spoil trucks and the programme) |
+| footprint | Meshes of the ground storey's elements (plan = x, −z of the Y-up mesh) | Convex hull, simplified to ≤ 12 vertices; warning when it exceeds the ground slab's top area by more than 15% (L/U shapes) |
+| wwr | `IfcWindow` OverallWidth × OverallHeight (else the window mesh box) | Each window goes to the nearest footprint edge; WWR = window area ÷ (edge length × height) per orientation, capped at 0.9; no windows → 0.4 with a warning |
+| quantities.concreteM3 | `Qto_*BaseQuantities` NetVolume (else GrossVolume) × volume unit | Slabs, beams, columns, footings and piles unless their material is steel or timber; walls only if their material names concrete, RCC or an M/C grade. Used only within 0.15–1.2 m³ per m² of floor area |
+| site.lat/lon | `IfcSite` RefLatitude/RefLongitude (degrees, minutes, seconds, millionths) | Shown for confirmation, never applied silently; otherwise address search or typed coordinates |
+| rotation | `TrueNorth` of the model context: bearing of model +Y = −atan2(tx, ty) | Plus the dialog's rotation slider; the footprint is rotated before conversion to lon/lat |
+| name, use | `IfcBuilding.Name`, `Pset_BuildingCommon.OccupancyType` | Editable in the dialog |
+
+Mesh-only files (.glb, .gltf, .obj) give the footprint from the whole mesh; floors and floor height are typed, WWR
+defaults to 0.4, and OBJ files take a unit (m, cm, mm, ft). Closed formats (.rvt, .pln, .skp, .dwg) show how to export
+IFC from the authoring tool. Placement is limited to India (lat 6–37, lon 68–98): the engine works in IST and the rules
+are Indian. `validateSpec` (building.ts) rejects non-convex or clockwise footprints, floors outside 1–100, floor heights
+outside 2.5–6 m and WWR outside 0–0.9. The imported mesh replaces the parametric massing on the map in the finishing
+phase (except under the GHG layer); the maths always uses the spec.
+
+Site data: a live fetch refreshes the committed demo snapshot only within 1 km of the demo plot, and the snapshot stands
+in for failed live data only there; an imported building elsewhere shows "unavailable" instead of Gurugram's data.

@@ -69,8 +69,12 @@ fixtures/demo/      Committed snapshot of all API responses for the demo site
   < 300 ms. Annual runs (8,760 h) run progressively in the worker and must finish in < 5 s.
 - **State:** Zustand. A single `Scenario` object (site, building, assumptions, enabled mitigations, time
   selection) → hashed → cached results. The UI never computes model results itself.
-- **UI kit:** Fluent UI React v9 (Office/Excel look), AG Grid Community for spreadsheet-style tables,
-  Apache ECharts with our own muted theme for charts. Icons: Fluent System Icons only.
+- **UI kit:** Material 3 look (D-024). Colours, type, shape and elevation are CSS custom properties in
+  `apps/web/src/theme/tokens.css` (light and dark, switched by `<html data-theme>`); primitives are the `env-*`
+  classes in `theme/global.css` and the components in `shell/ui.tsx`. Fluent UI React v9 stays underneath for
+  behaviour only (Dialog, Popover, Tooltip, Slider, Input, Skeleton), its tokens pointed at our variables.
+  Apache ECharts for charts. Icons: Material Symbols Outlined (`material-symbols`), fonts Roboto and Roboto Flex
+  (`@fontsource`), all bundled so the demo works offline.
 - **LLM:** default **Gemini Flash** (Google AI Studio free tier) with JSON schema output; fallback **Groq**
   (`gpt-oss-120b` or `llama-3.3-70b-versatile`). Model IDs are env config, never hardcoded. If both fail,
   a deterministic template writer produces the narrative so export always works.
@@ -110,25 +114,34 @@ session (3 h). Avoid accidental reload loops in dev; use the fallback basemap du
 
 ## 6. UI rules (professional, not AI-looking)
 
-Reference feel: **Autodesk Forma** (map-centric design tool) + **Excel** (ribbon, dense grids, status bar).
+Reference feel: **Google's own apps** (Material 3): the map-first canvas of **Google Earth** with the organised
+cards of **Looker Studio**; charts read like **Google Analytics**. The Envelope design system artifact is the
+source of truth for tokens and components.
 
-Layout: title bar → ribbon (tabs: *Project, Site, Analysis, Mitigation, Report*) → left panel (*Layers* tree with
-eye toggle + opacity; *Mitigation* checklist with parameters) → centre 3D viewport (compass, scale bar, legend,
-hover probe) → right *Inspector* (KPI table baseline/mitigated/Δ, assumptions as editable cells, charts) →
-bottom status bar (cursor lat/lng, selected hour, data freshness per source, model run time). Collapsible
-bottom *Data* sheet with Excel-style tabs: Climate · Dust · Heat · GHG · Assumptions.
+Layout: top app bar (wordmark, project name, search with "/" and "?", theme toggle) → navigation rail (*Project,
+Site, Analysis, Mitigation, Report*) | *Layers* sheet (impact-layer chips, site-layer switches, collapsible
+*Mitigation* with a card and switch per measure) | workspace bar of segment cards for the selected workspace
+(Analysis: calendar date picker, hour, construction month, jump-to chips) above the fixed 3D map (compass, zoom,
+reset view, scale bar, legend, hover card) and the *Data* sheet of read-only tables | *Inspector* (before/after
+mitigation side by side with a change badge on "after", all-indicators table, monthly trend charts, assumptions
+edited in a dialog) → slim status line. Below 1,760 CSS px the Inspector, and below 1,440 px Layers, become dropdowns
+from the top bar so the map widens; the data sheet starts collapsed under 900 px of height (D-028). Sections collapse.
+Report export is a full-screen view: details → generate → preview and download. Laptop/desktop only (≥ 1180 px).
 
 Do:
-- Neutral greys, one accent colour, white panels, 1 px borders, 2–4 px radii, 12–13 px base type,
-  Segoe UI / Inter, tabular figures for numbers, sentence-case labels, real units, keyboard shortcuts with
-  tooltips (e.g. "Dust layer (D)").
+- Material 3 roles around brand green (primary) with a harmonised blue (tertiary); tonal surfaces instead of
+  borders; pill buttons, 8–28 px radii, 14 px base type in Roboto, Roboto Flex for headlines and big numbers;
+  light and dark themes; subtle motion (150–250 ms, standard easing, none with reduced motion).
+- Tabular figures for numbers, sentence-case labels, real units, keyboard shortcuts with tooltips
+  (e.g. "Dust layer (D)").
 - Perceptually uniform colour maps with a labelled legend and units: dust = sequential yellow-brown,
   surface temperature = inferno-like, UTCI = the standard UTCI stress category colours, GHG = sequential purple.
 - Empty, loading and error states for every panel (skeleton rows, not spinners in the middle of nothing).
 
 Don't:
-- Gradients, glassmorphism, glowing borders, emoji, oversized hero headers, purple-blue "AI" palettes,
-  sparkle icons, rounded pill buttons everywhere, marketing copy, "Powered by AI" badges, toast spam.
+- Gradients (except colour-map swatches and legends), glassmorphism, glowing borders, emoji, oversized hero
+  headers, purple-blue "AI" palettes, sparkle icons, marketing copy, "Powered by AI" badges, toast spam.
+- Colours outside the tokens; a colour that carries meaning without text or an icon beside it.
 - shadcn/Tailwind default look. If Tailwind is used at all, use it only for layout utilities.
 
 ## 7. Commands (keep updated as they are created)
@@ -141,6 +154,7 @@ pnpm test:e2e             # playwright (reuses a running dev server): click-ever
 pnpm test:e2e --update-snapshots   # after an intended visual change
 pnpm lint && pnpm typecheck
 pnpm snapshot:demo        # refresh fixtures/demo from live APIs (needs .env) — arrives in checkpoint 2
+pnpm build:vercel         # production build into .vercel/output (Vercel build command; D-026)
 ```
 
 pnpm is installed globally (`npm i -g pnpm@9`); corepack fails with EPERM on this machine. The dev store is exposed
