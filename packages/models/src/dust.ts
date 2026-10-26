@@ -21,43 +21,53 @@ export function ap42UnpavedGPerVkt(size: 'PM10' | 'PM25', siltPct: number, wTons
 /** WRAP (2006) construction activity: short ton/acre/month → Mg/ha/month. */
 export const SHORT_TON_PER_ACRE_TO_MG_PER_HA = 2.2417; // src: unit conversion, HANDOVER A.2.1
 
-// ---------- Wind erosion ----------
+// ---------- Wind erosion (AP-42 13.2.5, industrial wind erosion, 11/06) ----------
 
-export function frictionVelocity(U10: number, z0: number): number {
-  return (0.4 * U10) / Math.log(10 / z0); // neutral log law, κ = 0.4
-}
+/** AP-42 13.2.5 aerodynamic particle size multipliers for Equation 2. */
+export const K_EROSION = { PM10: 0.5, PM25: 0.075 } as const; // src: AP-42 13.2.5, multipliers table
 
-/** Fécan et al. (1999) residual moisture w′ (% gravimetric) from clay %. */
-export function fecanResidualMoisture(clayPct: number): number {
-  return 0.0014 * clayPct * clayPct + 0.17 * clayPct;
-}
-
-/** Moisture-corrected threshold u*t (Fécan 1999). θv in m³/m³, ρb in g/cm³. */
-export function thresholdFrictionVelocity(
-  ustarT0: number,
-  thetaV: number,
-  clayPct: number,
-  rhoB: number,
-): number {
-  const w = (100 * thetaV * 1.0) / rhoB; // gravimetric %, ρw = 1 g/cm³
-  const wp = fecanResidualMoisture(clayPct);
-  return w > wp ? ustarT0 * Math.sqrt(1 + 1.21 * Math.pow(w - wp, 0.68)) : ustarT0;
-}
-
-/** White (1979) horizontal saltation flux, kg/m/s. */
-export function saltationFlux(ustar: number, ustarT: number, rhoA: number): number {
+/** Erosion potential P (g/m²) of a dry, exposed surface for one period between disturbances. AP-42 13.2.5 eq. 3. */
+export function erosionPotential(ustar: number, ustarT: number): number {
   if (ustar <= ustarT) return 0;
-  const r = ustarT / ustar;
-  return 2.61 * (rhoA / 9.81) * ustar ** 3 * (1 + r) * (1 - r * r);
+  const d = ustar - ustarT;
+  return 58 * d * d + 25 * d; // src: AP-42 13.2.5, eq. 3
 }
 
-/** Marticorena & Bergametti (1995) sandblasting efficiency α, m⁻¹. */
-export function sandblastingAlpha(clayPct: number): number {
-  return Math.pow(10, 0.134 * clayPct - 6) * 100; // cm⁻¹ → m⁻¹
+/** Friction velocity (m/s) of a flat exposed area from the 10 m fastest mile, z0 = 0.5 cm. AP-42 13.2.5 eq. 4. */
+export function flatFrictionVelocity(fastestMile10: number): number {
+  return 0.053 * fastestMile10; // src: AP-42 13.2.5, eq. 4
 }
 
-export function airDensity(pressureHpa: number, tempC: number): number {
-  return (pressureHpa * 100) / (287.05 * (tempC + 273.15));
+/**
+ * Subareas of a conical pile by surface-to-approach wind ratio us/ur (pile A, Table 13.2.5-3;
+ * the 0.2a and 0.2b regimes are merged). Friction velocity on a subarea: u* = 0.10·us (eq. 7),
+ * us = (us/ur)·u⁺10 (eq. 6).
+ */
+export const CONICAL_PILE_SUBAREAS = [
+  { ratio: 0.2, share: 0.4 },
+  { ratio: 0.6, share: 0.48 },
+  { ratio: 0.9, share: 0.12 },
+] as const; // src: AP-42 13.2.5, Table 13.2.5-3 (pile A: 5% + 35%, 48%, 12%)
+
+/**
+ * PM10 mass (g) from one wind-erosion event: AP-42 13.2.5 eq. 2 for a single disturbance period,
+ * flat exposed soil (eq. 4) plus conical stockpiles (eqs. 6–7). `flatFactor` and `pileFactor`
+ * are the shares left after controls (1 = uncontrolled).
+ */
+export function erosionEventPm10G(
+  fastestMile10: number,
+  ustarT: number,
+  flatAreaM2: number,
+  pileAreaM2: number,
+  flatFactor: number,
+  pileFactor: number,
+): number {
+  const flat = erosionPotential(flatFrictionVelocity(fastestMile10), ustarT) * flatAreaM2 * flatFactor;
+  const pile = CONICAL_PILE_SUBAREAS.reduce(
+    (s, sub) => s + erosionPotential(0.1 * sub.ratio * fastestMile10, ustarT) * sub.share * pileAreaM2,
+    0,
+  );
+  return K_EROSION.PM10 * (flat + pile * pileFactor);
 }
 
 // ---------- Stability and dispersion ----------
@@ -240,6 +250,11 @@ export interface SiteDustContext {
   /** On-site haul VKT per working hour. */
   vktPerHour: number;
   workingHoursPerMonth: number;
+  /**
+   * This hour carries the wind-erosion event of its disturbance period (the windiest dry hour of
+   * the day; the site is disturbed daily, AP-42 13.2.5 N = 365). Erosion is zero in other hours.
+   */
+  erosionEvent: boolean;
 }
 
 export interface EmissionBreakdown {
@@ -255,12 +270,8 @@ type DustParams = {
   wrapGeneral: number;
   wrapEarthmoving: number;
   pm25ShareActivity: number;
-  clayPct: number;
-  soilBulkDensity: number;
   ustarT0: number;
-  z0Soil: number;
-  fPm10Erosion: number;
-  pm25ShareErosion: number;
+  fastestMileFactor: number;
   stockpileAreaM2: number;
   materialMoisturePct: number;
   siltPct: number;
@@ -285,18 +296,22 @@ export function siteEmissions(
   const watering = ctl.sprinkling ? 1 - CONTROL_EFFICIENCY.sprinklingActivity : 1;
   const activity10 = work ? ((mgPerMonth * 1e6) / (ctx.workingHoursPerMonth * 3600)) * watering : 0;
 
-  // 2. Wind erosion of exposed soil and stockpiles (Fécan, White, Marticorena & Bergametti).
-  const ustar = frictionVelocity(met.U10, a.z0Soil);
-  const ustarT = thresholdFrictionVelocity(a.ustarT0, met.soilMoisture, a.clayPct, a.soilBulkDensity);
-  const Q = saltationFlux(ustar, ustarT, airDensity(met.pressureHpa, met.tempC));
-  const F = sandblastingAlpha(a.clayPct) * Q; // kg/m²/s
+  // 2. Wind erosion of exposed soil and stockpiles (AP-42 13.2.5): one event per daily disturbance
+  // period, released in its windiest dry hour. Fastest mile = hourly mean U10 × gust factor.
   const exposedSoil = ctx.phase === 'excavation' ? ctx.plotAreaM2 : ctx.plotAreaM2 - ctx.footprintAreaM2;
   const barrier = ctl.windBarriers ? 1 - CONTROL_EFFICIENCY.windBarriers : 1;
   const cover = ctl.coverStockpiles ? 1 - CONTROL_EFFICIENCY.coverStockpiles : 1;
-  const erosionKgS = rain
-    ? 0
-    : F * a.fPm10Erosion * (exposedSoil * barrier + a.stockpileAreaM2 * cover * barrier);
-  const erosion10 = erosionKgS * 1000;
+  const erosion10 =
+    ctx.erosionEvent && !rain
+      ? erosionEventPm10G(
+          met.U10 * a.fastestMileFactor,
+          a.ustarT0,
+          exposedSoil,
+          a.stockpileAreaM2,
+          barrier,
+          cover * barrier,
+        ) / 3600
+      : 0;
 
   // 3. Material handling (AP-42 13.2.4).
   const netting = ctl.greenNetting && ctx.phase !== 'excavation' ? 1 - CONTROL_EFFICIENCY.greenNetting : 1;
@@ -331,7 +346,7 @@ export function siteEmissions(
     pm10: mk(activity10, erosion10, drop(K_DROP.PM10), haulRaw('PM10')),
     pm25: mk(
       activity10 * a.pm25ShareActivity,
-      erosion10 * a.pm25ShareErosion,
+      (erosion10 * K_EROSION.PM25) / K_EROSION.PM10,
       drop(K_DROP.PM25),
       haulRaw('PM25'),
     ),

@@ -3,7 +3,9 @@ import {
   ap42DropKgPerMg,
   ap42UnpavedGPerVkt,
   briggsUrban,
-  fecanResidualMoisture,
+  erosionEventPm10G,
+  erosionPotential,
+  flatFrictionVelocity,
   plume,
   stabilityClass,
   unitConcentration,
@@ -34,8 +36,25 @@ describe('dust reference values (TEST_PLAN, hand-checked)', () => {
     expect(ap42UnpavedGPerVkt('PM10', 8.5, 20)).toBeCloseTo(728.0, 0);
   });
 
-  it('Fécan residual moisture, clay 20% → 0.0014·400 + 0.17·20 = 3.96%', () => {
-    expect(fecanResidualMoisture(20)).toBeCloseTo(3.96, 9);
+  it('AP-42 13.2.5 Example 2: flat area, fastest mile 14.6 m/s, u*t 0.54 → P 8.82 g/m², 670 m² → 3.0 kg PM10', () => {
+    expect(flatFrictionVelocity(14.6)).toBeCloseTo(0.77, 2); // 0.053 × 14.6
+    expect(erosionPotential(0.77, 0.54)).toBeCloseTo(8.82, 2); // 58 × 0.23² + 25 × 0.23
+    expect(0.5 * erosionPotential(0.77, 0.54) * 670).toBeCloseTo(2954.1, 1); // AP-42: "= 3.0 kg"
+  });
+
+  it('AP-42 13.2.5 Example 1 (Table 13.2.5-5): u*t 1.12, u* 1.23 / 1.27 / 1.31 → P 3.45 / 5.06 / 6.84 g/m²', () => {
+    expect(erosionPotential(1.23, 1.12)).toBeCloseTo(3.45, 2);
+    expect(erosionPotential(1.27, 1.12)).toBeCloseTo(5.055, 3); // printed as 5.06
+    expect(erosionPotential(1.31, 1.12)).toBeCloseTo(6.84, 2);
+    expect(erosionPotential(1.12, 1.12)).toBe(0);
+  });
+
+  it('erosion event, demo defaults: u⁺10 11.52 m/s, u*t 1.02 → flat soil 0; only the pile 0.9 regime erodes (7.855 g)', () => {
+    // Flat: 0.053 × 11.52 = 0.61 < 1.02. Pile us/ur 0.9: u* = 0.1 × 0.9 × 11.52 = 1.0368;
+    // P = 58 × 0.0168² + 25 × 0.0168 = 0.43637 g/m²; × 12% × 300 m² × k 0.5 = 7.855 g.
+    expect(erosionEventPm10G(11.52, 1.02, 3150, 0, 1, 1)).toBe(0);
+    expect(erosionEventPm10G(11.52, 1.02, 3150, 300, 1, 1)).toBeCloseTo(7.855, 3);
+    expect(erosionEventPm10G(11.52, 1.02, 3150, 300, 1, 0.05)).toBeCloseTo(7.855 * 0.05, 4);
   });
 
   it('Pasquill–Turner table cases', () => {

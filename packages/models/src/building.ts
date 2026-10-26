@@ -30,6 +30,55 @@ export interface BuildingSpec {
   /** Window-to-wall ratio by facade orientation, 0–1. */
   wwr: Record<Orientation, number>;
   roofType: 'flat';
+  /**
+   * Quantities read from an imported model (MODELS.md A.6). When present they replace the
+   * per-m² intensity for that material; `source` is shown in the report.
+   */
+  quantities?: { concreteM3: number; source: string };
+}
+
+/**
+ * Problems that stop a spec from being used (import dialog, D-027): footprint is a convex,
+ * counter-clockwise ring of at least 3 points; floors 1–100; floor height 2.5–6 m; WWR 0–0.9;
+ * plot buffer 0–100 m; site inside India. Empty when the spec is usable.
+ */
+export function validateSpec(spec: BuildingSpec): string[] {
+  const out: string[] = [];
+  const ring = footprintLonLat(spec);
+  if (ring.length < 3) out.push('The footprint needs at least 3 corners.');
+  else {
+    const en = ring.map((p) => toLocalEN(p, { lon: spec.site.lon, lat: spec.site.lat }));
+    if (signedArea(en) <= 0) out.push('The footprint must run counter-clockwise.');
+    else if (!isConvex(en)) out.push('The footprint must be convex.');
+    if (Math.abs(signedArea(en)) < 20) out.push('The footprint is smaller than 20 m².');
+  }
+  if (!Number.isInteger(spec.floors) || spec.floors < 1 || spec.floors > 100)
+    out.push('Floors must be a whole number from 1 to 100.');
+  if (!(spec.floorToFloorM >= 2.5 && spec.floorToFloorM <= 6))
+    out.push('Floor-to-floor height must be between 2.5 and 6 m.');
+  for (const [o, v] of Object.entries(spec.wwr))
+    if (!(v >= 0 && v <= 0.9)) out.push(`Window-to-wall ratio ${o} must be between 0 and 0.9.`);
+  if (!(spec.site.plotBufferM >= 0 && spec.site.plotBufferM <= 100))
+    out.push('Plot buffer must be between 0 and 100 m.');
+  const { lat, lon } = spec.site;
+  if (!(lat >= 6 && lat <= 37 && lon >= 68 && lon <= 98))
+    out.push('The site must be in India: the models use IST and Indian limits (D-027).');
+  if (spec.quantities && !(spec.quantities.concreteM3 > 0)) out.push('Concrete volume must be positive.');
+  return out;
+}
+
+function isConvex(ring: readonly EN[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    const c = ring[(i + 2) % ring.length]!;
+    const cross = (b.e - a.e) * (c.n - b.n) - (b.n - a.n) * (c.e - b.e);
+    if (Math.abs(cross) < 1e-9) continue;
+    if (sign === 0) sign = Math.sign(cross);
+    else if (Math.sign(cross) !== sign) return false;
+  }
+  return true;
 }
 
 export interface FacadeTakeoff {

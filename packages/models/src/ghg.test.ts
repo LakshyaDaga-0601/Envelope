@@ -41,6 +41,16 @@ describe('GHG A1–A5', () => {
     expect(r.scope2).toBe(0);
   });
 
+  it('diesel by use: plant 6,000 × 1 + 3,000 × 11 + 1,000 × 9 = 48,000 L; DG 8,000 × 21 × 0.30 = 50,400 L', () => {
+    expect(r.a5DieselLitresBy.plant).toBeCloseTo(48000, 6);
+    expect(r.a5DieselLitresBy.dg).toBeCloseTo(50400, 6);
+    expect(r.a5DieselLitresBy.plant + r.a5DieselLitresBy.dg + r.a5DieselLitresBy.haul).toBeCloseTo(
+      r.a5DieselLitres,
+      6,
+    );
+    expect(r.siteKwh).toBeCloseTo(168000, 6);
+  });
+
   it('monthly profile sums to the total and has one entry per month', () => {
     expect(r.monthly).toHaveLength(21);
     expect(r.monthly.reduce((s, v) => s + v, 0)).toBeCloseTo(r.total / 1000, 3);

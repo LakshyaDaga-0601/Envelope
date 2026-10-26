@@ -16,9 +16,18 @@ export interface Quantities {
   spoilKg: number;
 }
 
-export function quantities(t: BuildingTakeoff, floors: number, a: Assumptions): Quantities {
+/**
+ * `concreteM3` overrides the per-m² concrete intensity with a volume read from an imported
+ * model's base quantities (MODELS.md A.6).
+ */
+export function quantities(
+  t: BuildingTakeoff,
+  floors: number,
+  a: Assumptions,
+  concreteM3Override?: number,
+): Quantities {
   const gfaM2 = t.footprintAreaM2 * floors; // MODELS A.5.1: GFA = footprint × floors
-  const concreteM3 = a.concreteIntensity * gfaM2; // src: HANDOVER A.4, 0.45 m³/m² [verify]
+  const concreteM3 = concreteM3Override ?? a.concreteIntensity * gfaM2; // src: HANDOVER A.4, 0.45 m³/m² [verify]
   const masonryM3 = (t.facadeAreaM2 - t.windowAreaM2) * a.wallThicknessM;
   const excavationBankM3 = t.footprintAreaM2 * a.basements * a.basementDepthM;
   return {

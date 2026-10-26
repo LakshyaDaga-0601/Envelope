@@ -18,6 +18,7 @@ import type { DustControls, EmissionBreakdown, HourMet, SiteDustContext, SubSour
 import {
   CONTROL_EFFICIENCY,
   DEFAULT_MIXING_HEIGHT_M,
+  erosionEventPm10G,
   briggsGroup,
   plotSubSources,
   siteEmissions,
@@ -140,6 +141,8 @@ export interface ScenarioResult {
     dateLabel: string;
     dayIndex: number;
     utcIndex: number;
+    /** Local hour (IST) of the hourly indicators. */
+    hour: number;
   };
   met: HourMet & { taC: number; rh: number; stability: string; calm: boolean };
   grid: GridSpec;
@@ -153,6 +156,8 @@ export interface ScenarioResult {
     totalPm25T: number;
     bySourceT: Record<keyof Omit<EmissionBreakdown, 'total'>, number>;
     calmHours: number;
+    /** Days in the programme with a wind-erosion event above threshold (AP-42 13.2.5). */
+    erosionEvents: number;
     dsi: {
       value: number;
       parts: { background: number; dustEvents: number; erosion: number; dryDays: number };
@@ -432,6 +437,23 @@ export class Engine {
     return out;
   }
 
+  /**
+   * Local hour of the day's wind-erosion event: the windiest dry hour (precipitation ≤ 0.25 mm),
+   * standing in for the time of the day's fastest mile (AP-42 13.2.5); −1 if every hour is wet.
+   */
+  erosionPeakHour(dayIndex: number): number {
+    let best = -1;
+    let bestU = -1;
+    for (let h = 0; h < 24; h++) {
+      const m = this.met(this.utcIndex(dayIndex, h));
+      if (m.precipMm <= 0.25 && m.U10 > bestU) {
+        bestU = m.U10;
+        best = h;
+      }
+    }
+    return best;
+  }
+
   utcIndex(dayIndex: number, localHour: number): number {
     return Math.min(this.hours - 1, Math.max(0, dayIndex * 24 + localHour + HOURS_LOCAL_TO_UTC));
   }
@@ -510,7 +532,7 @@ export class Engine {
     const spec = this.data.spec;
 
     // Programme and logistics (A.5).
-    const q = quantities(this.t, spec.floors, a);
+    const q = quantities(this.t, spec.floors, a, spec.quantities?.concreteM3);
     const auto = autoProgramme(q, spec.floors, a);
     const check = input.programmeOverride
       ? checkProgramme(input.programmeOverride, auto)
@@ -545,7 +567,7 @@ export class Engine {
         quantities: q,
         flows,
         haulRouteM,
-        selected: { month, phase, dateLabel, dayIndex, utcIndex },
+        selected: { month, phase, dateLabel, dayIndex, utcIndex, hour: input.hour },
         met: {
           U10: 0,
           windFromDeg: 0,
@@ -572,6 +594,7 @@ export class Engine {
           totalPm25T: 0,
           bySourceT: { activity: 0, erosion: 0, handling: 0, haul: 0, trackout: 0 },
           calmHours: 0,
+          erosionEvents: 0,
           dsi: { value: 0, parts: { background: 0, dustEvents: 0, erosion: 0, dryDays: 0 } },
           worstDay: null,
           monthlyPm10T: [],
@@ -602,7 +625,7 @@ export class Engine {
     const ctl: DustControls = { ...mit, highWindStopMs: mit.highWindStop ? mit.highWindStopMs : null };
     const smog = mit.antiSmogGun ? 1 - CONTROL_EFFICIENCY.antiSmogGun : 1;
     const plotArea = this.plotAreaM2();
-    const ctxFor = (p: ConstructionPhaseId, working: boolean): SiteDustContext => {
+    const ctxFor = (p: ConstructionPhaseId, working: boolean, erosionEvent: boolean): SiteDustContext => {
       const hoursInPhase = effective[p] * a.workingDaysPerMonth * a.workingHoursPerDay;
       const handledMg =
         p === 'excavation'
@@ -618,6 +641,7 @@ export class Engine {
         handledMgPerHour: handledMg / hoursInPhase,
         vktPerHour: vktPerDayInPhase(flows, p) / a.workingHoursPerDay,
         workingHoursPerMonth: a.workingDaysPerMonth * a.workingHoursPerDay,
+        erosionEvent,
       };
     };
     const isWorking = (dayIdx: number, localHour: number) => {
@@ -637,6 +661,7 @@ export class Engine {
     let total10 = 0;
     let total25 = 0;
     let calmHours = 0;
+    let erosionEvents = 0;
     let worstDay: { month: number; dayOfMonth: number; pm10Inc: number } | null = null;
     let hottestDay: { month: number; dayOfMonth: number; taMax: number } | null = null;
     const pv = { dustParams: a };
@@ -647,6 +672,7 @@ export class Engine {
       let monthKg = 0;
       for (let d = 1; d <= dim; d++) {
         const di = this.dayIndexOf(cm, d);
+        const peak = this.erosionPeakHour(di);
         const inc = new Float64Array(R);
         let bgSum = 0;
         let taMax = -99;
@@ -655,9 +681,10 @@ export class Engine {
           const met = this.met(i);
           if (met.U10 < 0.5) calmHours++;
           taMax = Math.max(taMax, met.taC);
-          const e = siteEmissions(met, ctxFor(ph, isWorking(di, h)), pv.dustParams, ctl);
+          const e = siteEmissions(met, ctxFor(ph, isWorking(di, h), h === peak), pv.dustParams, ctl);
           total10 += e.pm10.total * 3600;
           total25 += e.pm25.total * 3600;
+          if (e.pm10.erosion > 0) erosionEvents++;
           monthKg += (e.pm10.total * 3600) / 1000;
           bySource.activity += e.pm10.activity * 3600;
           bySource.erosion += e.pm10.erosion * 3600;
@@ -701,9 +728,10 @@ export class Engine {
       trackout: 0,
       total: 0,
     };
+    const selPeak = this.erosionPeakHour(dayIndex);
     for (let h = 0; h < 24; h++) {
       const i = this.utcIndex(dayIndex, h);
-      const e = siteEmissions(this.met(i), ctxFor(phase, isWorking(dayIndex, h)), a, ctl);
+      const e = siteEmissions(this.met(i), ctxFor(phase, isWorking(dayIndex, h), h === selPeak), a, ctl);
       if (h === input.hour) emissionsNow = e.pm10;
       const q10 = e.pm10.total * smog;
       for (let k = 0; k < cells; k++) {
@@ -740,25 +768,26 @@ export class Engine {
     const yearPm10 = air?.pm10 ?? [];
     const periodMeanPm10 = yearPm10.length ? yearPm10.reduce((s, v) => s + v, 0) / yearPm10.length : 0;
     const dustEventHours = (air?.dust ?? []).filter((v) => v > a.dustEventThreshold).length;
-    let erodibleHours = 0;
+    let erodibleDays = 0;
     let dryDays = 0;
-    for (let d = 0; d < Math.floor(this.hours / 24); d++) {
+    const days = Math.floor(this.hours / 24);
+    for (let d = 0; d < days; d++) {
       let p = 0;
-      for (let h = 0; h < 24; h++) {
-        const met = this.met(d * 24 + h);
-        p += met.precipMm;
-        const ustar = (0.4 * met.U10) / Math.log(10 / a.z0Soil);
-        const w = (100 * met.soilMoisture) / a.soilBulkDensity;
-        const wp = 0.0014 * a.clayPct ** 2 + 0.17 * a.clayPct;
-        const ut = w > wp ? a.ustarT0 * Math.sqrt(1 + 1.21 * Math.pow(w - wp, 0.68)) : a.ustarT0;
-        if (ustar > ut) erodibleHours++;
-      }
+      for (let h = 0; h < 24; h++) p += this.met(d * 24 + h).precipMm;
       if (p < 1) dryDays++;
+      // Days whose windiest dry hour erodes flat soil or a stockpile (AP-42 13.2.5, per unit area).
+      const peak = this.erosionPeakHour(d);
+      if (
+        peak >= 0 &&
+        erosionEventPm10G(this.met(this.utcIndex(d, peak)).U10 * a.fastestMileFactor, a.ustarT0, 1, 1, 1, 1) >
+          0
+      )
+        erodibleDays++;
     }
     const parts = {
       background: 35 * Math.min(1, periodMeanPm10 / 60),
       dustEvents: 25 * Math.min(1, dustEventHours / 500),
-      erosion: 20 * (erodibleHours / this.hours),
+      erosion: 20 * (erodibleDays / days),
       dryDays: 20 * (dryDays / Math.floor(this.hours / 24)),
     };
 
@@ -776,7 +805,7 @@ export class Engine {
       quantities: q,
       flows,
       haulRouteM,
-      selected: { month, phase, dateLabel, dayIndex, utcIndex },
+      selected: { month, phase, dateLabel, dayIndex, utcIndex, hour: input.hour },
       met: { ...m0, stability: stabilityClass(m0.U10, m0.shortwave, m0.cloudPct), calm: m0.U10 < 0.5 },
       grid: this.grid,
       dust: {
@@ -795,6 +824,7 @@ export class Engine {
           trackout: bySource.trackout / 1e6,
         },
         calmHours,
+        erosionEvents,
         dsi: { value: parts.background + parts.dustEvents + parts.erosion + parts.dryDays, parts },
         worstDay,
         monthlyPm10T,

@@ -45,7 +45,11 @@ export interface GhgResult {
   a5Diesel: number;
   a5Electricity: number;
   a5DieselLitres: number;
+  /** Diesel litres by use: plant, DG sets for site power (zero with grid power), on-site haul vehicles. */
+  a5DieselLitresBy: { plant: number; dg: number; haul: number };
   a5GridKwh: number;
+  /** Site electricity over the programme, whether from DG sets or the grid. */
+  siteKwh: number;
   waste: number;
   total: number;
   scope1: number;
@@ -147,7 +151,9 @@ export function ghgResult(
     a5Diesel,
     a5Electricity,
     a5DieselLitres,
+    a5DieselLitresBy: { plant: plantLitres, dg: dgLitres, haul: haulLitres },
     a5GridKwh,
+    siteKwh: kwhTotal,
     waste,
     total,
     scope1: a5Diesel,

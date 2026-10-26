@@ -1,4 +1,4 @@
-/** Construction programme. Default from HANDOVER Appendix A.2.1 (24 months: 3 + 12 + 9). */
+/** Construction programme. DEFAULT_SCHEDULE is the HANDOVER A.2.1 fallback; the engine derives the programme from the building (programme.ts). */
 export type ConstructionPhaseId = 'excavation' | 'structure' | 'finishing';
 
 export interface ConstructionPhase {
