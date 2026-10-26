@@ -21,6 +21,9 @@ export default defineConfig({
   define: {
     CESIUM_BASE_URL: JSON.stringify(CESIUM_BASE_URL),
   },
+  // Workers are module workers ({ type: 'module' }); the import worker loads web-ifc lazily,
+  // which needs code-splitting, so worker bundles are ES modules instead of the default IIFE.
+  worker: { format: 'es' },
   server: {
     port: 5173,
     strictPort: true,

@@ -1,7 +1,6 @@
-import { ProgressBar, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
-import { Add16Regular, Subtract16Regular } from '@fluentui/react-icons';
+import { ProgressBar, Tooltip, makeStyles, mergeClasses } from '@fluentui/react-components';
+import { Icon, IconButton } from '../shell/ui';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
 import { viewerCommands } from './controller';
 import { Legend } from './Legend';
 
@@ -9,60 +8,59 @@ const useStyles = makeStyles({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 2 },
   status: {
     position: 'absolute',
-    top: '8px',
-    left: '8px',
+    top: '12px',
+    left: '12px',
     zIndex: 2,
     maxWidth: '60%',
-    backgroundColor: '#FFFFFF',
-    border: `1px solid ${shell.border}`,
-    borderLeft: '3px solid #B8860B',
-    borderRadius: '2px',
-    padding: '4px 8px',
-    fontSize: '12px',
-    color: '#242424',
+    display: 'flex',
+    alignItems: 'flex-start',
+    gap: '8px',
+    backgroundColor: 'var(--tertiary-container)',
+    color: 'var(--on-tertiary-container)',
+    borderRadius: 'var(--radius-sm)',
+    boxShadow: 'var(--elevation-1)',
+    padding: '8px 12px',
+    fontSize: '13px',
+    lineHeight: '18px',
   },
-  loading: { borderLeft: `3px solid ${shell.textSubtle}`, color: shell.textMuted },
+  loading: { backgroundColor: 'var(--surface-container-high)', color: 'var(--on-surface-variant)' },
   controls: {
     position: 'absolute',
-    top: '8px',
-    right: '8px',
+    top: '12px',
+    right: '12px',
     zIndex: 2,
     display: 'flex',
     flexDirection: 'column',
-    gap: '4px',
+    gap: '8px',
   },
-  button: {
-    width: '32px',
-    height: '32px',
+  fab: {
+    backgroundColor: 'var(--surface-container-lowest)',
+    borderRadius: 'var(--radius-md)',
+    boxShadow: 'var(--elevation-1)',
     display: 'flex',
+    flexDirection: 'column',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
-    border: `1px solid ${shell.border}`,
-    borderRadius: '2px',
-    color: '#3B3B3B',
-    cursor: 'pointer',
-    padding: 0,
-    ':hover': { backgroundColor: '#F0F0F0' },
-    ':focus-visible': { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: '1px' },
+    overflow: 'hidden',
   },
-  zoomGroup: { display: 'flex', flexDirection: 'column' },
-  zoomTop: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 },
-  zoomBottom: { borderTopLeftRadius: 0, borderTopRightRadius: 0, borderTop: 'none' },
+  ctl: { borderRadius: 0, width: '40px', height: '40px', color: 'var(--on-surface)' },
+  divider: { width: '24px', height: '1px', backgroundColor: 'var(--outline-variant)' },
   compass: { width: '32px', height: '32px' },
+  north: { fill: 'var(--error)' },
+  south: { fill: 'var(--outline)' },
+  nLabel: { fill: 'var(--on-surface)', fontFamily: 'Roboto, sans-serif', fontWeight: 700 },
   scale: {
     position: 'absolute',
-    right: '8px',
-    bottom: '8px',
+    right: '12px',
+    bottom: '12px',
     zIndex: 2,
     fontSize: '11px',
-    color: '#242424',
-    backgroundColor: 'rgba(255,255,255,0.85)',
-    padding: '2px 6px 3px',
-    borderRadius: '2px',
+    color: 'var(--on-surface)',
+    backgroundColor: 'color-mix(in srgb, var(--surface-container-lowest) 88%, transparent)',
+    padding: '2px 8px 4px',
+    borderRadius: 'var(--radius-xs)',
     fontVariantNumeric: 'tabular-nums',
   },
-  scaleBar: { height: '4px', border: '1px solid #242424', borderTop: 'none', marginTop: '1px' },
+  scaleBar: { height: '4px', border: '1.5px solid var(--on-surface)', borderTop: 'none', marginTop: '1px' },
 });
 
 /** Largest 1-2-5 step that fits in ~100 px. */
@@ -105,57 +103,68 @@ export function ViewportOverlays() {
         </div>
       )}
       {loading ? (
-        <div className={`${s.status} ${s.loading}`} data-testid="viewport-loading">
+        <div className={mergeClasses(s.status, s.loading)} data-testid="viewport-loading">
+          <Icon name="hourglass_top" size={18} />
           {basemap.state === 'loading' ? 'Loading basemap…' : 'Placing the building on the ground…'}
         </div>
       ) : (
         (basemap.notice || dataNotice) && (
           <div className={s.status} role="status" data-testid="viewport-notice">
+            <Icon name={dataState === 'error' ? 'error' : 'info'} size={18} />
             {[basemap.notice, dataNotice].filter(Boolean).join(' ')}
           </div>
         )
       )}
 
       <div className={s.controls}>
-        <Tooltip content={`Heading ${heading}°. Reset to north`} relationship="label" positioning="before">
-          <button
-            type="button"
-            className={s.button}
-            data-testid="ctl-compass"
-            onClick={() => viewerCommands.resetNorth()}
-          >
-            <svg className={s.compass} viewBox="0 0 32 32" aria-hidden>
-              <g transform={`rotate(${-heading} 16 16)`}>
-                <path d="M16 5 L20 16 L16 14.5 L12 16 Z" fill="#C4314B" />
-                <path d="M16 27 L20 16 L16 17.5 L12 16 Z" fill="#8A8A8A" />
-                <text x="16" y="4.6" textAnchor="middle" fontSize="5" fontFamily="Segoe UI" fill="#3B3B3B">
-                  N
-                </text>
-              </g>
-            </svg>
-          </button>
-        </Tooltip>
-        <div className={s.zoomGroup}>
-          <Tooltip content="Zoom in" relationship="label" positioning="before">
+        <div className={s.fab}>
+          <Tooltip content={`Heading ${heading}°. Reset to north`} relationship="label" positioning="before">
             <button
               type="button"
-              className={`${s.button} ${s.zoomTop}`}
-              data-testid="ctl-zoom-in"
-              onClick={() => viewerCommands.zoom(1)}
+              className={mergeClasses('env-icon-btn env-state', s.ctl)}
+              data-testid="ctl-compass"
+              onClick={() => viewerCommands.resetNorth()}
             >
-              <Add16Regular />
+              <svg className={s.compass} viewBox="0 0 32 32" aria-hidden>
+                <g transform={`rotate(${-heading} 16 16)`}>
+                  <path className={s.north} d="M16 5 L20 16 L16 14.5 L12 16 Z" />
+                  <path className={s.south} d="M16 27 L20 16 L16 17.5 L12 16 Z" />
+                  <text className={s.nLabel} x="16" y="4.6" textAnchor="middle" fontSize="5">
+                    N
+                  </text>
+                </g>
+              </svg>
             </button>
           </Tooltip>
-          <Tooltip content="Zoom out" relationship="label" positioning="before">
-            <button
-              type="button"
-              className={`${s.button} ${s.zoomBottom}`}
-              data-testid="ctl-zoom-out"
-              onClick={() => viewerCommands.zoom(-1)}
-            >
-              <Subtract16Regular />
-            </button>
-          </Tooltip>
+        </div>
+        <div className={s.fab}>
+          <IconButton
+            icon="add"
+            label="Zoom in"
+            testId="ctl-zoom-in"
+            tooltipPosition="before"
+            className={s.ctl}
+            onClick={() => viewerCommands.zoom(1)}
+          />
+          <span className={s.divider} />
+          <IconButton
+            icon="remove"
+            label="Zoom out"
+            testId="ctl-zoom-out"
+            tooltipPosition="before"
+            className={s.ctl}
+            onClick={() => viewerCommands.zoom(-1)}
+          />
+        </div>
+        <div className={s.fab}>
+          <IconButton
+            icon="center_focus_strong"
+            label="Reset view (F)"
+            testId="ctl-reset-view"
+            tooltipPosition="before"
+            className={s.ctl}
+            onClick={() => viewerCommands.fitToSite()}
+          />
         </div>
       </div>
 

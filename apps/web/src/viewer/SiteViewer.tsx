@@ -4,11 +4,10 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
 import type { BasemapResult } from './basemap';
 import { basemapRequestFromUrl, fetchIonToken, setupBasemap, setupIonFallback } from './basemap';
 import { plotClipping, renderSite } from './buildingEntities';
-import { viewerCommands } from './controller';
+import { geocodeViaServer, viewerCommands } from './controller';
 import { activeLayer, renderImpact, sampleField } from './impactLayer';
 import type { SiteGeometry } from './site';
 import { siteGeometry } from './site';
@@ -18,18 +17,32 @@ const useStyles = makeStyles({
   probe: {
     position: 'absolute',
     pointerEvents: 'none',
-    backgroundColor: '#FFFFFF',
-    border: `1px solid ${shell.border}`,
-    borderRadius: '2px',
-    padding: '4px 6px',
-    fontSize: '11px',
-    lineHeight: '15px',
-    color: '#242424',
+    zIndex: 3,
+    minWidth: '168px',
+    backgroundColor: 'var(--surface-container-lowest)',
+    borderRadius: 'var(--radius-md)',
+    padding: '10px 12px',
+    fontSize: '12px',
+    lineHeight: '16px',
+    color: 'var(--on-surface)',
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
-    boxShadow: '0 1px 2px rgba(0,0,0,0.12)',
+    boxShadow: 'var(--elevation-2)',
   },
-  probeLabel: { color: shell.textMuted, marginRight: '6px' },
+  probeLabel: { color: 'var(--on-surface-variant)', fontWeight: 500 },
+  probeValue: {
+    fontFamily: 'var(--font-brand)',
+    fontSize: '22px',
+    lineHeight: '28px',
+    margin: '2px 0 6px',
+  },
+  probeUnit: {
+    fontFamily: 'var(--font-plain)',
+    fontSize: '12px',
+    color: 'var(--on-surface-variant)',
+    marginLeft: '4px',
+  },
+  probeCoords: { display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--on-surface-variant)' },
 });
 
 const DEG = Cesium.Math.toRadians(1);
@@ -38,6 +51,8 @@ const FIT_HEADING_DEG = 30;
 const FIT_PITCH_DEG = -28;
 const FIT_RANGE_FACTOR = 3.2;
 const GROUND_SAMPLE_TIMEOUT_MS = 20_000;
+/** Minimum time between hover-probe depth picks (~12 per second). */
+const PROBE_INTERVAL_MS = 80;
 
 /** Ground height (ellipsoidal m) just outside the plot, where the basemap is not clipped. */
 async function sampleGround(
@@ -69,6 +84,13 @@ async function sampleGround(
   }
 }
 
+function distanceM(a: { lon: number; lat: number }, b: { lon: number; lat: number }): number {
+  return Cesium.Cartesian3.distance(
+    Cesium.Cartesian3.fromDegrees(a.lon, a.lat),
+    Cesium.Cartesian3.fromDegrees(b.lon, b.lat),
+  );
+}
+
 function sunTime(year: number, constructionMonth: number, hour: number): Cesium.JulianDate {
   const mm = String(calendarMonthFor(constructionMonth)).padStart(2, '0');
   const hh = String(hour).padStart(2, '0');
@@ -84,7 +106,14 @@ export function SiteViewer() {
   const impactRef = useRef<Cesium.CustomDataSource | null>(null);
   const basemapRef = useRef<BasemapResult | null>(null);
   const sphereRef = useRef<Cesium.BoundingSphere | null>(null);
-  const geo = useMemo(() => siteGeometry(), []);
+  const building = useAppStore((st) => st.building);
+  const geo = useMemo(() => siteGeometry(building), [building]);
+  // The viewer is created once; placement reads the current geometry through refs, so a new
+  // building (import or reset) re-places without restarting the basemap session.
+  const geoRef = useRef(geo);
+  geoRef.current = geo;
+  const placeRef = useRef<((basemap: BasemapResult) => Promise<void>) | null>(null);
+  const placedGeoRef = useRef<SiteGeometry | null>(null);
   const [ground, setGround] = useState<number | null>(null);
   const [probe, setProbe] = useState<{ x: number; y: number; lat: number; lon: number } | null>(null);
   const probeRef = useRef<{ lat: number; lon: number } | null>(null);
@@ -96,6 +125,10 @@ export function SiteViewer() {
   const dustMetric = useAppStore((st) => st.dustMetric);
   const opacity = useAppStore((st) => st.layerOpacity);
   const showScenario = useAppStore((st) => st.showScenario);
+  const modelUrl = useAppStore((st) => st.modelUrl);
+  const modelHeadingDeg = useAppStore((st) => st.buildingSource.modelHeadingDeg ?? 0);
+  const modelScale = useAppStore((st) => st.buildingSource.modelScale ?? 1);
+  const modelRef = useRef<Cesium.Model | null>(null);
   const shown = results ? results[showScenario] : null;
   const layer = useMemo(() => activeLayer(shown, impactLayer, dustMetric), [shown, impactLayer, dustMetric]);
 
@@ -116,8 +149,14 @@ export function SiteViewer() {
       selectionIndicator: false,
       shadows: true,
       contextOptions: { webgl: { preserveDrawingBuffer: true } },
+      // Render on demand (D-028): frames are drawn when the camera, tiles, entities or an explicit
+      // requestRender() change something, not 60 times a second while idle.
+      requestRenderMode: true,
+      maximumRenderTimeChange: Infinity,
     });
     viewerRef.current = viewer;
+    // Dev builds only: the viewer and Cesium for performance checks from the console.
+    if (import.meta.env.DEV) Object.assign(window, { __viewer: viewer, __Cesium: Cesium });
     viewer.clock.shouldAnimate = false;
     viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#DADDE0');
     viewer.scene.postProcessStages.fxaa.enabled = true;
@@ -134,7 +173,11 @@ export function SiteViewer() {
 
     // Start over the city; the fly-in to the plot follows once the ground height is known.
     viewer.camera.setView({
-      destination: Cesium.Cartesian3.fromDegrees(geo.origin.lon - 0.035, geo.origin.lat - 0.06, 9000),
+      destination: Cesium.Cartesian3.fromDegrees(
+        geoRef.current.origin.lon - 0.035,
+        geoRef.current.origin.lat - 0.06,
+        9000,
+      ),
       orientation: { heading: FIT_HEADING_DEG * DEG, pitch: -45 * DEG, roll: 0 },
     });
 
@@ -158,7 +201,12 @@ export function SiteViewer() {
       });
     };
 
-    const placeAt = (groundM: number, source: 'snapshot' | 'sampled' | 'ellipsoid', fly: boolean) => {
+    const placeAt = (
+      geo: SiteGeometry,
+      groundM: number,
+      source: 'snapshot' | 'sampled' | 'ellipsoid',
+      fly: boolean,
+    ) => {
       const h = geo.takeoff.heightM;
       sphereRef.current = new Cesium.BoundingSphere(
         Cesium.Cartesian3.fromDegrees(geo.origin.lon, geo.origin.lat, groundM + h / 2),
@@ -172,24 +220,37 @@ export function SiteViewer() {
     };
 
     const placeBuilding = async (basemap: BasemapResult) => {
+      const geo = geoRef.current;
+      const previous = placedGeoRef.current;
+      placedGeoRef.current = geo;
+      // A building at a new site: head there now; the fit follows once the ground is sampled.
+      if (previous && distanceM(previous.origin, geo.origin) > 1000) {
+        viewer.camera.flyTo({
+          destination: Cesium.Cartesian3.fromDegrees(geo.origin.lon - 0.012, geo.origin.lat - 0.02, 2500),
+          orientation: { heading: FIT_HEADING_DEG * DEG, pitch: -40 * DEG, roll: 0 },
+          duration: 2,
+        });
+      }
       for (const t of basemap.tilesets) {
         t.clippingPolygons = plotClipping(geo);
+        viewer.scene.requestRender();
         // Photogrammetry has no usable normals, so self-shadowing shows heavy acne (BUGS B-003).
         // Tiles receive the building's shadow but do not cast.
         t.shadows = Cesium.ShadowMode.RECEIVE_ONLY;
       }
       if (basemap.kind === 'osm' || basemap.kind === 'none') {
-        placeAt(0, 'ellipsoid', true);
+        placeAt(geo, 0, 'ellipsoid', true);
         return;
       }
       // Google surface heights are committed with the demo snapshot: place and fly at once, refine below.
       const snapshot = basemap.kind === 'google' ? geo.spec.site.groundEllipsoidalM : undefined;
-      if (snapshot !== undefined) placeAt(snapshot, 'snapshot', true);
+      if (snapshot !== undefined) placeAt(geo, snapshot, 'snapshot', true);
       const g = await sampleGround(viewer, basemap, geo);
-      if (disposed) return;
+      // Stop if the viewer closed or another building was placed while sampling.
+      if (disposed || placedGeoRef.current !== geo) return;
       if (g === null) {
         if (snapshot !== undefined) return;
-        placeAt(0, 'ellipsoid', true);
+        placeAt(geo, 0, 'ellipsoid', true);
         store.setBasemap({
           state: 'ready',
           kind: basemap.kind,
@@ -200,9 +261,11 @@ export function SiteViewer() {
       }
       // Re-place only when the live sample differs noticeably from the snapshot.
       if (snapshot === undefined || Math.abs(snapshot - g) > 0.3)
-        placeAt(g, 'sampled', snapshot === undefined);
+        placeAt(geo, g, 'sampled', snapshot === undefined);
       else useAppStore.getState().setGround({ heightM: snapshot, source: 'sampled' });
     };
+
+    placeRef.current = placeBuilding;
 
     void (async () => {
       const request = basemapRequestFromUrl();
@@ -212,6 +275,7 @@ export function SiteViewer() {
       if (disposed) return;
       basemapRef.current = basemap;
       store.setBasemap({ state: 'ready', kind: basemap.kind, notice: basemap.notice });
+      viewer.scene.requestRender();
 
       // If Google tiles start failing (quota, key), switch to the ion fallback once.
       if (basemap.kind === 'google') {
@@ -238,7 +302,16 @@ export function SiteViewer() {
 
     // Camera state → store (heading, pitch, range, scale) for the compass, scale bar and status bar.
     viewer.camera.percentageChanged = 0.005;
+    // Coalesced to one store update per animation frame while the camera moves.
+    let viewRaf = 0;
     const publishView = () => {
+      if (viewRaf) return;
+      viewRaf = window.requestAnimationFrame(() => {
+        viewRaf = 0;
+        publishViewNow();
+      });
+    };
+    const publishViewNow = () => {
       const sphere = sphereRef.current;
       if (!sphere) return;
       const cam = viewer.camera;
@@ -253,37 +326,64 @@ export function SiteViewer() {
       });
     };
     const removeChanged = viewer.camera.changed.addEventListener(publishView);
-    const removeMoveEnd = viewer.camera.moveEnd.addEventListener(publishView);
+    const removeMoveEnd = viewer.camera.moveEnd.addEventListener(publishViewNow);
 
-    // Hover probe.
+    // Hover probe. Each pickPosition is a synchronous depth read (7–11 ms on an integrated GPU,
+    // D-028), so it is skipped while a button is held (the camera is being dragged) and runs at
+    // most every PROBE_INTERVAL_MS.
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     let pending: Cesium.Cartesian2 | null = null;
     let raf = 0;
+    let lastPick = 0;
+    let dragging = false;
+    const canvas = viewer.scene.canvas;
+    const onDown = () => {
+      dragging = true;
+    };
+    const onUp = () => {
+      dragging = false;
+    };
+    canvas.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointerup', onUp);
     handler.setInputAction((m: Cesium.ScreenSpaceEventHandler.MotionEvent) => {
       pending = Cesium.Cartesian2.clone(m.endPosition);
-      if (raf) return;
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        if (!pending || !viewer.scene.pickPositionSupported) return;
-        const pos = viewer.scene.pickPosition(pending);
-        if (!pos) {
-          setProbe(null);
-          useAppStore.getState().setCursor(null);
-          return;
-        }
-        const c = Cesium.Cartographic.fromCartesian(pos);
-        const lat = Cesium.Math.toDegrees(c.latitude);
-        const lon = Cesium.Math.toDegrees(c.longitude);
-        setProbe({ x: pending.x, y: pending.y, lat, lon });
-        probeRef.current = { lat, lon };
-        useAppStore.getState().setCursor({ lat, lon });
-      });
+      if (raf || dragging) return;
+      raf = window.setTimeout(
+        () => {
+          raf = 0;
+          lastPick = performance.now();
+          if (!pending || dragging || !viewer.scene.pickPositionSupported) return;
+          const pos = viewer.scene.pickPosition(pending);
+          if (!pos) {
+            setProbe(null);
+            useAppStore.getState().setCursor(null);
+            return;
+          }
+          const c = Cesium.Cartographic.fromCartesian(pos);
+          const lat = Cesium.Math.toDegrees(c.latitude);
+          const lon = Cesium.Math.toDegrees(c.longitude);
+          setProbe({ x: pending.x, y: pending.y, lat, lon });
+          probeRef.current = { lat, lon };
+          useAppStore.getState().setCursor({ lat, lon });
+        },
+        Math.max(0, PROBE_INTERVAL_MS - (performance.now() - lastPick)),
+      );
     }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
     viewerCommands.attach({
       capture: () => {
         viewer.render();
-        return viewer.scene.canvas.toDataURL('image/jpeg', 0.85);
+        // At most 1,600 px wide (report figures print at ~17 cm): four snapshots must stay well
+        // inside the report request limit (4 MB) on high-DPI screens. Copied in the same task as
+        // render(), while the WebGL drawing buffer is still valid.
+        const src = viewer.scene.canvas;
+        const scale = Math.min(1, 1600 / src.width);
+        if (scale === 1) return src.toDataURL('image/jpeg', 0.82);
+        const out = document.createElement('canvas');
+        out.width = Math.round(src.width * scale);
+        out.height = Math.round(src.height * scale);
+        out.getContext('2d')?.drawImage(src, 0, 0, out.width, out.height);
+        return out.toDataURL('image/jpeg', 0.82);
       },
       fitToSite: () => flyToSite(1.2),
       resetNorth: () => {
@@ -292,6 +392,28 @@ export function SiteViewer() {
         const range = Cesium.Cartesian3.distance(viewer.camera.positionWC, sphere.center);
         const pitch = Math.min(-10, Cesium.Math.toDegrees(viewer.camera.pitch));
         flyToSite(0.8, 0, pitch, range);
+      },
+      geocode: async (query) => {
+        if (basemapRef.current?.kind !== 'google') return geocodeViaServer(query);
+        const service = new Cesium.IonGeocoderService({
+          scene: viewer.scene,
+          geocodeProviderType: Cesium.IonGeocodeProviderType.GOOGLE,
+        });
+        const found = await service.geocode(query);
+        return {
+          attribution: 'Search by Google',
+          results: found.slice(0, 5).map((r) => {
+            const c =
+              r.destination instanceof Cesium.Rectangle
+                ? Cesium.Rectangle.center(r.destination)
+                : Cesium.Cartographic.fromCartesian(r.destination);
+            return {
+              label: r.displayName,
+              lat: Cesium.Math.toDegrees(c.latitude),
+              lon: Cesium.Math.toDegrees(c.longitude),
+            };
+          }),
+        };
       },
       zoom: (direction) => {
         const sphere = sphereRef.current;
@@ -304,34 +426,100 @@ export function SiteViewer() {
     return () => {
       disposed = true;
       viewerCommands.attach(null);
-      if (raf) window.cancelAnimationFrame(raf);
+      if (raf) window.clearTimeout(raf);
+      if (viewRaf) window.cancelAnimationFrame(viewRaf);
+      canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
       removeChanged();
       removeMoveEnd();
       handler.destroy();
       viewer.destroy();
       viewerRef.current = null;
+      placeRef.current = null;
     };
+  }, []);
+
+  // A new building (import or reset): re-clip the tiles, re-sample the ground and fly there.
+  useEffect(() => {
+    const basemap = basemapRef.current;
+    if (!basemap || !placeRef.current || placedGeoRef.current === geo) return;
+    void placeRef.current(basemap);
   }, [geo]);
+
+  // The imported mesh stands in for the massing once the building is complete (finishing phase),
+  // except under the GHG layer, which colours the parametric envelope.
+  const schedule = shown ? toSchedule(shown.programme.effective) : undefined;
+  const state = buildingStateForMonth(scenario.constructionMonth, geo.spec.floors, schedule);
+  const showModel = Boolean(modelUrl) && layers.model && state.phase === 'finishing' && impactLayer !== 'ghg';
+  const showModelRef = useRef(showModel);
+  showModelRef.current = showModel;
 
   // Building and plot follow the construction month.
   useEffect(() => {
     const ds = dsRef.current;
     if (!ds || ground === null) return;
-    const schedule = shown ? toSchedule(shown.programme.effective) : undefined;
     renderSite(
       ds,
       geo,
       ground,
       buildingStateForMonth(scenario.constructionMonth, geo.spec.floors, schedule),
       layer?.ghg,
+      showModel,
     );
-  }, [geo, ground, scenario.constructionMonth, shown, layer]);
+    viewerRef.current?.scene.requestRender();
+  }, [geo, ground, scenario.constructionMonth, shown, layer, showModel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Imported mesh (.glb): centred on the footprint centroid (the site origin), rotated by the
+  // model's bearing. glTF is Y-up; forwardAxis X keeps Cesium from adding its glTF forward turn.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !modelUrl || ground === null) return;
+    let cancelled = false;
+    let model: Cesium.Model | null = null;
+    const position = Cesium.Cartesian3.fromDegrees(geo.origin.lon, geo.origin.lat, ground);
+    void Cesium.Model.fromGltfAsync({
+      url: modelUrl,
+      modelMatrix: Cesium.Matrix4.multiplyByUniformScale(
+        Cesium.Transforms.headingPitchRollToFixedFrame(
+          position,
+          new Cesium.HeadingPitchRoll(modelHeadingDeg * DEG, 0, 0),
+        ),
+        modelScale,
+        new Cesium.Matrix4(),
+      ),
+      upAxis: Cesium.Axis.Y,
+      forwardAxis: Cesium.Axis.X,
+      shadows: Cesium.ShadowMode.ENABLED,
+    })
+      .then((m) => {
+        if (cancelled || viewer.isDestroyed()) {
+          m.destroy();
+          return;
+        }
+        m.show = showModelRef.current;
+        model = viewer.scene.primitives.add(m) as Cesium.Model;
+        modelRef.current = model;
+      })
+      .catch((err: Error) => console.warn('[viewer] imported model failed to load:', err.message));
+    return () => {
+      cancelled = true;
+      if (model && !viewer.isDestroyed()) viewer.scene.primitives.remove(model);
+      modelRef.current = null;
+    };
+  }, [modelUrl, modelHeadingDeg, modelScale, geo, ground]);
+
+  useEffect(() => {
+    if (modelRef.current) modelRef.current.show = showModel;
+    viewerRef.current?.scene.requestRender();
+  }, [showModel]);
 
   // Impact layer draped over the tiles and the plot.
   useEffect(() => {
     const ds = impactRef.current;
     if (!ds || ground === null || !shown) return;
     renderImpact(ds, shown, layer, geo, ground, opacity);
+    // Texture and material changes do not trigger a frame in render-on-demand mode.
+    viewerRef.current?.scene.requestRender();
   }, [geo, ground, shown, layer, opacity]);
 
   // Sun position (and so shadows) follows the hour and month.
@@ -353,6 +541,7 @@ export function SiteViewer() {
       for (const t of basemap.tilesets) t.show = layers.basemap;
       if (basemap.imagery) basemap.imagery.show = layers.basemap;
     }
+    viewer.scene.requestRender();
   }, [layers, ground]);
 
   return (
@@ -368,23 +557,26 @@ export function SiteViewer() {
       />
       {probe && (
         <div className={s.probe} style={{ left: probe.x + 14, top: probe.y + 14 }} data-testid="probe">
-          <span className={s.probeLabel}>Lat</span>
-          {probe.lat.toFixed(5)}°
-          <span className={s.probeLabel} style={{ marginLeft: 8 }}>
-            Lon
-          </span>
-          {probe.lon.toFixed(5)}°
           {shown &&
             layer?.field &&
             (() => {
               const v = sampleField(shown, layer.field, probe.lon, probe.lat, geo.origin);
               return v === null ? null : (
                 <div data-testid="probe-value">
-                  <span className={s.probeLabel}>{layer.scale.title}</span>
-                  {v.toFixed(1)} {layer.scale.unit}
+                  <div className={s.probeLabel}>{layer.scale.title}</div>
+                  <div className={s.probeValue}>
+                    {v.toFixed(1)}
+                    <span className={s.probeUnit}>{layer.scale.unit}</span>
+                  </div>
                 </div>
               );
             })()}
+          <div className={s.probeCoords}>
+            <span className="env-icon env-icon--18" aria-hidden>
+              location_on
+            </span>
+            {probe.lat.toFixed(5)}° N, {probe.lon.toFixed(5)}° E
+          </div>
         </div>
       )}
     </>

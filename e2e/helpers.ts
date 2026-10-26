@@ -58,7 +58,10 @@ export function visibleSignature(page: Page): Promise<string> {
     const clone = document.body.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('[role="tooltip"]').forEach((el) => el.remove());
     const text = clone.textContent ?? '';
-    const inputs = Array.from(document.querySelectorAll('input')).map((i) => i.value);
+    // Switches and checkboxes show their state by position, not text: read `checked`.
+    const inputs = Array.from(document.querySelectorAll('input')).map((i) =>
+      i.type === 'checkbox' || i.type === 'radio' ? String(i.checked) : i.value,
+    );
     const aria = Array.from(document.querySelectorAll('[aria-pressed],[aria-selected],[aria-expanded]')).map(
       (el) =>
         `${el.getAttribute('aria-pressed')}${el.getAttribute('aria-selected')}${el.getAttribute('aria-expanded')}`,

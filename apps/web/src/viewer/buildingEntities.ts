@@ -23,6 +23,7 @@ const closed = <T>(ring: T[]) => [...ring, ring[0]!];
 /**
  * Rebuilds the plot, excavation and building entities for a construction month.
  * Heights are absolute (ellipsoidal), measured from the sampled ground height.
+ * `hideMassing` leaves out the parametric building while an imported model is shown instead.
  */
 export function renderSite(
   ds: Cesium.CustomDataSource,
@@ -30,6 +31,7 @@ export function renderSite(
   groundM: number,
   state: BuildingState,
   ghg?: { facades: string[]; roof: string },
+  hideMassing = false,
 ) {
   // Entities get auto ids: re-adding fixed ids inside suspendEvents left stale geometry (B-005).
   ds.entities.suspendEvents();
@@ -79,6 +81,11 @@ export function renderSite(
         material: COLOURS.pit,
       },
     });
+  }
+
+  if (hideMassing) {
+    ds.entities.resumeEvents();
+    return;
   }
 
   const frameTop = groundM + state.floorsBuilt * f;

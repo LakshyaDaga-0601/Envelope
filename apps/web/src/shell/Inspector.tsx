@@ -1,120 +1,170 @@
-import {
-  Skeleton,
-  SkeletonItem,
-  Tooltip,
-  makeStyles,
-  mergeClasses,
-  tokens,
-} from '@fluentui/react-components';
-import { PARAMS } from '@envelope/models';
-import type { Assumptions } from '@envelope/models';
+import { Skeleton, SkeletonItem, makeStyles, mergeClasses } from '@fluentui/react-components';
 import * as echarts from 'echarts/core';
-import { BarChart } from 'echarts/charts';
+import { LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
+import type { KpiRow } from '../analysis/kpis';
 import { KPIS, delta, fmt } from '../analysis/kpis';
+import type { Results } from '../store/appStore';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
-import { PanelHeader } from './PanelHeader';
+import { cssToken } from '../theme/theme';
+import { Icon, Section, Segmented } from './ui';
 
-echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
 
 const useStyles = makeStyles({
   root: {
-    width: '380px',
+    width: '368px',
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
-    backgroundColor: '#FFFFFF',
-    borderLeft: `1px solid ${shell.border}`,
+    gap: '8px',
     overflowY: 'auto',
+    paddingBottom: '8px',
   },
-  table: { width: '100%', borderCollapse: 'collapse', fontSize: '12px', fontVariantNumeric: 'tabular-nums' },
-  th: {
-    textAlign: 'right',
-    fontWeight: 600,
-    color: shell.textMuted,
-    padding: '4px 6px',
-    borderBottom: `1px solid ${shell.border}`,
-    fontSize: '11px',
-    whiteSpace: 'nowrap',
-  },
-  thL: { textAlign: 'left' },
-  td: { textAlign: 'right', padding: '3px 6px', borderBottom: `1px solid #F0F0F0`, whiteSpace: 'nowrap' },
-  tdL: { textAlign: 'left', whiteSpace: 'normal', color: '#242424' },
-  unit: { color: shell.textSubtle, fontSize: '11px' },
-  grp: {
-    backgroundColor: shell.chromeAlt,
-    fontWeight: 600,
-    fontSize: '11px',
-    color: shell.textMuted,
-    padding: '3px 6px',
-  },
-  good: { color: '#237A45' },
-  bad: { color: '#B3261E' },
-  bar: {
+  scenario: {
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
-    padding: '6px 10px',
-    fontSize: '12px',
-    color: shell.textMuted,
-    borderBottom: `1px solid ${shell.border}`,
+    gap: '12px',
+    padding: '12px 16px',
+    backgroundColor: 'var(--surface-container-lowest)',
+    borderRadius: 'var(--radius-md)',
+    fontSize: '14px',
+    color: 'var(--on-surface-variant)',
+    flexShrink: 0,
   },
-  seg: {
-    fontFamily: 'inherit',
+  running: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px' },
+  cards: { display: 'flex', flexDirection: 'column', gap: '8px' },
+  kpi: {
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--surface-container-low)',
+    padding: '12px',
+  },
+  kpiHead: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    fontSize: '13px',
+    lineHeight: '18px',
+    fontWeight: 500,
+    color: 'var(--on-surface-variant)',
+    marginBottom: '2px',
+  },
+  legend: { fontSize: '11px', color: 'var(--on-surface-variant)', margin: '0 0 8px 28px' },
+  pair: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' },
+  half: { borderRadius: 'var(--radius-sm)', padding: '8px 10px', display: 'flex', flexDirection: 'column' },
+  before: { backgroundColor: 'var(--surface-container-lowest)' },
+  after: {
+    backgroundColor: 'color-mix(in srgb, var(--primary) 12%, var(--surface-container-lowest))',
+    boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--primary) 40%, transparent)',
+  },
+  halfLabel: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '4px',
     fontSize: '11px',
-    padding: '2px 10px',
-    border: `1px solid ${shell.border}`,
-    backgroundColor: '#FFFFFF',
-    cursor: 'pointer',
+    lineHeight: '16px',
+    fontWeight: 500,
+    letterSpacing: '0.5px',
+    color: 'var(--on-surface-variant)',
   },
-  segOn: {
-    backgroundColor: tokens.colorBrandBackground2,
-    color: tokens.colorBrandForeground1,
-    fontWeight: 600,
-  },
-  chart: { height: '170px', margin: '4px 6px' },
-  chartTitle: { fontSize: '11px', color: shell.textMuted, padding: '6px 10px 0' },
-  input: {
-    width: '72px',
-    fontFamily: 'inherit',
-    fontSize: '12px',
-    textAlign: 'right',
-    border: '1px solid transparent',
-    padding: '1px 4px',
+  big: {
+    fontFamily: 'var(--font-brand)',
+    fontSize: '24px',
+    lineHeight: '32px',
+    color: 'var(--on-surface)',
     fontVariantNumeric: 'tabular-nums',
-    backgroundColor: 'transparent',
-    ':hover': { border: `1px solid ${shell.border}` },
-    ':focus': {
-      border: `1px solid ${tokens.colorBrandStroke1}`,
-      outlineStyle: 'none',
-      backgroundColor: '#FFFFFF',
-    },
+    whiteSpace: 'nowrap',
   },
-  changed: { backgroundColor: '#FFF4CE' },
-  verify: {
-    fontSize: '10px',
-    color: '#8A6100',
-    border: '1px solid #E8D18A',
-    borderRadius: '2px',
-    padding: '0 3px',
+  unit: {
+    fontFamily: 'var(--font-plain)',
+    fontSize: '12px',
+    color: 'var(--on-surface-variant)',
     marginLeft: '4px',
   },
-  reset: {
-    fontFamily: 'inherit',
-    fontSize: '11px',
-    border: `1px solid ${shell.border}`,
-    backgroundColor: '#FFFFFF',
-    padding: '2px 8px',
-    cursor: 'pointer',
-    marginLeft: 'auto',
+  table: { width: '100%' },
+  rowUnit: { color: 'var(--on-surface-variant)', fontSize: '11px' },
+  afterCol: { backgroundColor: 'color-mix(in srgb, var(--primary) 7%, transparent)' },
+  deltaCell: { paddingTop: '2px' },
+  chart: { height: '168px', margin: '0 4px' },
+  chartTitle: { fontSize: '13px', fontWeight: 500, color: 'var(--on-surface)', margin: '4px 0 0' },
+  chartSub: { fontSize: '12px', color: 'var(--on-surface-variant)' },
+  note: { fontSize: '12px', lineHeight: '16px', color: 'var(--on-surface-variant)', margin: '12px 0 0' },
+  actions: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
+  err: {
+    padding: '12px 16px',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--error-container)',
+    color: 'var(--on-error-container)',
+    fontSize: '13px',
+    display: 'flex',
+    gap: '8px',
   },
-  note: { fontSize: '11px', color: shell.textSubtle, padding: '6px 10px 10px', lineHeight: '15px' },
 });
 
-function MonthlyChart({
+const HEADLINE: { id: string; icon: string }[] = [
+  { id: 'pm10MaxInc', icon: 'air' },
+  { id: 'maxUtci', icon: 'sunny' },
+  { id: 'ghgTotal', icon: 'co2' },
+];
+
+/** Change badge: lower is better for every KPI. */
+function DeltaBadge({ b, m, digits }: { b: number; m: number; digits: number }) {
+  const d = delta(b, m, digits);
+  const better = m < b - 1e-9;
+  const worse = m > b + 1e-9;
+  return (
+    <span
+      className={mergeClasses(
+        'env-badge',
+        better ? 'env-badge--good' : worse ? 'env-badge--bad' : 'env-badge--neutral',
+      )}
+      title={`Change ${d.abs}`}
+    >
+      {better && <Icon name="arrow_downward" size={18} />}
+      {worse && <Icon name="arrow_upward" size={18} />}
+      {d.pct === '–' ? 'no change' : d.pct}
+    </span>
+  );
+}
+
+function KpiCard({ k, icon, results }: { k: KpiRow; icon: string; results: Results }) {
+  const s = useStyles();
+  const b = k.value(results.baseline);
+  const m = k.value(results.mitigated);
+  return (
+    <article className={s.kpi} data-testid={`kpi-card-${k.id}`}>
+      <div className={s.kpiHead}>
+        <Icon name={icon} />
+        {k.label}
+      </div>
+      <div className={s.legend}>Before and after mitigation</div>
+      <div className={s.pair}>
+        <div className={mergeClasses(s.half, s.before)}>
+          <span className={s.halfLabel}>Before</span>
+          <span className={s.big}>
+            {fmt(b, k.digits)}
+            <span className={s.unit}>{k.unit}</span>
+          </span>
+        </div>
+        <div className={mergeClasses(s.half, s.after)}>
+          <span className={s.halfLabel}>
+            After
+            <DeltaBadge b={b} m={m} digits={k.digits} />
+          </span>
+          <span className={s.big}>
+            {fmt(m, k.digits)}
+            <span className={s.unit}>{k.unit}</span>
+          </span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function TrendChart({
   title,
   unit,
   baseline,
@@ -130,6 +180,7 @@ function MonthlyChart({
   const s = useStyles();
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
+  const theme = useAppStore((st) => st.ui.theme);
   useEffect(() => {
     if (!ref.current) return;
     chart.current = echarts.init(ref.current, undefined, { renderer: 'canvas' });
@@ -141,73 +192,78 @@ function MonthlyChart({
     };
   }, []);
   useEffect(() => {
+    // Canvas cannot read CSS variables: resolve the theme tokens now (re-run on theme change).
+    const ink = cssToken('on-surface-variant');
+    const grid = cssToken('chart-grid');
+    const base = cssToken('chart-baseline');
+    const mit = cssToken('chart-mitigated');
+    const tip = cssToken('inverse-surface');
+    const tipInk = cssToken('inverse-on-surface');
     chart.current?.setOption({
-      animation: false,
-      textStyle: { fontFamily: 'Segoe UI, Inter, sans-serif', fontSize: 11 },
-      grid: { left: 44, right: 8, top: 22, bottom: 22 },
+      animationDuration: 300,
+      textStyle: { fontFamily: 'Roboto, sans-serif', fontSize: 11 },
+      grid: { left: 40, right: 8, top: 28, bottom: 22 },
       legend: {
         top: 0,
-        right: 4,
-        itemWidth: 10,
-        itemHeight: 8,
-        textStyle: { fontSize: 11, color: '#616161' },
+        left: 0,
+        icon: 'roundRect',
+        itemWidth: 12,
+        itemHeight: 4,
+        textStyle: { fontSize: 11, color: ink },
       },
-      tooltip: { trigger: 'axis', valueFormatter: (v: number) => `${v.toFixed(1)} ${unit}` },
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: tip,
+        borderWidth: 0,
+        textStyle: { color: tipInk, fontSize: 12 },
+        valueFormatter: (v: number) => `${v.toFixed(1)} ${unit}`,
+      },
       xAxis: {
         type: 'category',
+        boundaryGap: false,
         data: baseline.map((_, i) => `M${i + 1}`),
-        axisLabel: { color: '#8A8A8A', fontSize: 10 },
-        axisLine: { lineStyle: { color: '#D0D0D0' } },
+        axisLabel: { color: ink, fontSize: 10 },
+        axisLine: { lineStyle: { color: grid } },
+        axisTick: { show: false },
       },
       yAxis: {
         type: 'value',
-        name: unit,
-        nameTextStyle: { color: '#8A8A8A', fontSize: 10 },
-        axisLabel: { color: '#8A8A8A', fontSize: 10 },
-        splitLine: { lineStyle: { color: '#EEEEEE' } },
+        axisLabel: { color: ink, fontSize: 10 },
+        splitLine: { lineStyle: { color: grid } },
       },
       series: [
-        { name: 'Baseline', type: 'bar', data: baseline, itemStyle: { color: '#B9B9B9' }, barGap: '10%' },
-        { name: 'Mitigated', type: 'bar', data: mitigated, itemStyle: { color: '#237A45' } },
+        {
+          name: 'Before mitigation',
+          type: 'line',
+          data: baseline,
+          showSymbol: false,
+          smooth: 0.25,
+          lineStyle: { color: base, width: 2, type: 'dashed' },
+          itemStyle: { color: base },
+        },
+        {
+          name: 'After mitigation',
+          type: 'line',
+          data: mitigated,
+          showSymbol: false,
+          smooth: 0.25,
+          lineStyle: { color: mit, width: 2.5 },
+          itemStyle: { color: mit },
+          areaStyle: { color: mit, opacity: 0.12 },
+        },
       ],
     });
-  }, [baseline, mitigated, unit]);
+  }, [baseline, mitigated, unit, theme]);
   return (
     <>
       <div className={s.chartTitle}>{title}</div>
+      <div className={s.chartSub}>{unit} per construction month</div>
       <div ref={ref} className={s.chart} data-testid={testId} />
     </>
   );
 }
 
-function AssumptionCell({ id, value, changed }: { id: keyof Assumptions; value: number; changed: boolean }) {
-  const s = useStyles();
-  const setA = useAppStore((st) => st.setAssumption);
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-  const commit = () => {
-    const v = Number(draft);
-    const def = PARAMS.find((p) => p.id === id)!;
-    if (!Number.isFinite(v) || v < (def.min ?? 0) || (def.max !== undefined && v > def.max)) {
-      setDraft(String(value));
-      return;
-    }
-    setA(id, v === def.value ? null : v);
-  };
-  return (
-    <input
-      className={mergeClasses(s.input, changed && s.changed)}
-      value={draft}
-      aria-label={`${id} value`}
-      data-testid={`ctl-assumption-${id}`}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-    />
-  );
-}
-
-export function Inspector() {
+export function Inspector({ className }: { className?: string }) {
   const s = useStyles();
   const results = useAppStore((st) => st.results);
   const running = useAppStore((st) => st.running);
@@ -216,149 +272,159 @@ export function Inspector() {
   const toggleShow = useAppStore((st) => st.toggleShowScenario);
   const overrides = useAppStore((st) => st.assumptions);
   const resetA = useAppStore((st) => st.resetAssumptions);
+  const openA = useAppStore((st) => st.setAssumptionsOpen);
+  const changed = Object.keys(overrides).length;
   const groups = ['Dust', 'Heat', 'GHG'] as const;
 
   return (
-    <aside className={s.root} data-testid="panel-inspector" aria-label="Inspector">
-      <div className={s.bar}>
+    <aside
+      className={mergeClasses(s.root, 'env-scroll', className)}
+      data-testid="panel-inspector"
+      aria-label="Inspector"
+    >
+      <div className={s.scenario}>
         <span>Map shows</span>
-        <button
-          type="button"
-          className={mergeClasses(s.seg, show === 'baseline' && s.segOn)}
-          aria-pressed={show === 'baseline'}
-          data-testid="ctl-show-baseline"
-          onClick={() => show !== 'baseline' && toggleShow()}
-        >
-          Baseline
-        </button>
-        <Tooltip content="Toggle baseline / mitigated (M)" relationship="description">
-          <button
-            type="button"
-            className={mergeClasses(s.seg, show === 'mitigated' && s.segOn)}
-            aria-pressed={show === 'mitigated'}
-            data-testid="ctl-show-mitigated"
-            onClick={() => show !== 'mitigated' && toggleShow()}
-          >
-            Mitigated
-          </button>
-        </Tooltip>
-        {running && <span style={{ marginLeft: 'auto' }}>Running…</span>}
+        <Segmented
+          label="Map shows"
+          value={show}
+          onChange={() => toggleShow()}
+          options={[
+            { value: 'baseline', label: 'Before', testId: 'ctl-show-baseline' },
+            {
+              value: 'mitigated',
+              label: 'After',
+              testId: 'ctl-show-mitigated',
+              tooltip: 'Toggle before / after mitigation (M)',
+            },
+          ]}
+        />
+        {running && (
+          <span className={s.running}>
+            <Icon name="progress_activity" size={18} />
+            Running…
+          </span>
+        )}
       </div>
-      <PanelHeader>Key indicators</PanelHeader>
-      {error && <div className={s.note}>The models could not run: {error}</div>}
-      {!results ? (
-        <Skeleton aria-label="Loading indicators" style={{ padding: 10 }}>
-          {Array.from({ length: 8 }).map((_, i) => (
-            <SkeletonItem key={i} size={16} style={{ marginBottom: 6 }} />
-          ))}
-        </Skeleton>
-      ) : (
-        <table className={s.table} data-testid="kpi-table">
-          <thead>
-            <tr>
-              <th className={mergeClasses(s.th, s.thL)}>Indicator</th>
-              <th className={s.th}>Baseline</th>
-              <th className={s.th}>Mitigated</th>
-              <th className={s.th}>Δ</th>
-              <th className={s.th}>Δ%</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map((g) => (
-              <Fragment key={g}>
-                <tr>
-                  <td colSpan={5} className={s.grp}>
-                    {g}
-                  </td>
-                </tr>
-                {KPIS.filter((k) => k.group === g).map((k) => {
-                  const b = k.value(results.baseline);
-                  const m = k.value(results.mitigated);
-                  const d = delta(b, m, k.digits);
-                  const tone = m < b - 1e-9 ? s.good : m > b + 1e-9 ? s.bad : undefined;
-                  return (
-                    <tr key={k.id} data-testid={`kpi-${k.id}`}>
-                      <td className={mergeClasses(s.td, s.tdL)}>
-                        {k.label} <span className={s.unit}>({k.unit})</span>
-                      </td>
-                      <td className={s.td}>{fmt(b, k.digits)}</td>
-                      <td className={s.td}>{fmt(m, k.digits)}</td>
-                      <td className={mergeClasses(s.td, tone)}>{d.abs}</td>
-                      <td className={mergeClasses(s.td, tone)}>{d.pct}</td>
-                    </tr>
-                  );
-                })}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+
+      {error && (
+        <div className={s.err} role="alert">
+          <Icon name="error" />
+          The models could not run: {error}
+        </div>
       )}
+
+      <Section id="kpis" title="Key indicators" icon="monitoring" collapsible={false}>
+        {!results ? (
+          <Skeleton aria-label="Loading indicators">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <SkeletonItem key={i} size={72} style={{ marginBottom: 8, borderRadius: 12 }} />
+            ))}
+          </Skeleton>
+        ) : (
+          <div className={s.cards}>
+            {HEADLINE.map((h) => (
+              <KpiCard key={h.id} k={KPIS.find((k) => k.id === h.id)!} icon={h.icon} results={results} />
+            ))}
+          </div>
+        )}
+      </Section>
+
+      <Section id="all-kpis" title="All indicators" icon="table_rows" flush>
+        {!results ? (
+          <Skeleton aria-label="Loading indicators" style={{ padding: 16 }}>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <SkeletonItem key={i} size={16} style={{ marginBottom: 8 }} />
+            ))}
+          </Skeleton>
+        ) : (
+          <table className={mergeClasses('env-table', s.table)} data-testid="kpi-table">
+            <thead>
+              <tr>
+                <th>Indicator</th>
+                <th>Before</th>
+                <th className={s.afterCol}>After</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groups.map((g) => (
+                <Fragment key={g}>
+                  <tr>
+                    <td colSpan={3} className="env-table__group">
+                      {g}
+                    </td>
+                  </tr>
+                  {KPIS.filter((k) => k.group === g).map((k) => {
+                    const b = k.value(results.baseline);
+                    const m = k.value(results.mitigated);
+                    return (
+                      <tr key={k.id} data-testid={`kpi-${k.id}`}>
+                        <td className="env-wrap">
+                          {k.label} <span className={s.rowUnit}>({k.unit})</span>
+                        </td>
+                        <td>{fmt(b, k.digits)}</td>
+                        <td className={s.afterCol}>
+                          <div>{fmt(m, k.digits)}</div>
+                          <div className={s.deltaCell}>
+                            <DeltaBadge b={b} m={m} digits={k.digits} />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Section>
+
       {results && (
-        <>
-          <MonthlyChart
-            title="Construction emissions by month (tCO2e)"
+        <Section id="trends" title="Monthly trends" icon="show_chart">
+          <TrendChart
+            title="Construction emissions"
             unit="tCO2e"
             baseline={results.baseline.ghg.monthly}
             mitigated={results.mitigated.ghg.monthly}
             testId="chart-ghg-monthly"
           />
           {results.baseline.ok && (
-            <MonthlyChart
-              title="PM10 emitted by month (t)"
+            <TrendChart
+              title="PM10 emitted"
               unit="t"
               baseline={results.baseline.dust.monthlyPm10T}
               mitigated={results.mitigated.dust.monthlyPm10T}
               testId="chart-dust-monthly"
             />
           )}
-        </>
+        </Section>
       )}
-      <PanelHeader>Assumptions</PanelHeader>
-      <div className={s.bar}>
-        <span>{Object.keys(overrides).length} changed</span>
-        <button
-          type="button"
-          className={s.reset}
-          data-testid="ctl-assumptions-reset"
-          disabled={!Object.keys(overrides).length}
-          onClick={resetA}
-        >
-          Reset to default
-        </button>
-      </div>
-      <table className={s.table}>
-        <tbody>
-          {(['Programme', 'Logistics', 'Dust', 'Heat', 'GHG'] as const).map((g) => (
-            <Fragment key={g}>
-              <tr>
-                <td colSpan={3} className={s.grp}>
-                  {g}
-                </td>
-              </tr>
-              {PARAMS.filter((p) => p.group === g).map((p) => {
-                const id = p.id as keyof Assumptions;
-                const v = overrides[id] ?? p.value;
-                return (
-                  <tr key={p.id}>
-                    <td className={mergeClasses(s.td, s.tdL)} title={`Source: ${p.source}`}>
-                      {p.label}
-                      {p.status === 'verify' && <span className={s.verify}>unverified</span>}
-                    </td>
-                    <td className={s.td}>
-                      <AssumptionCell id={id} value={v} changed={overrides[id] !== undefined} />
-                    </td>
-                    <td className={mergeClasses(s.td, s.unit)}>{p.unit}</td>
-                  </tr>
-                );
-              })}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-      <div className={s.note}>
-        Screening-level models (Tier 1–2), not a regulatory dispersion model such as AERMOD. Values marked
-        unverified are defaults whose sources are still to be confirmed. Hover a row for its source.
-      </div>
+
+      <Section id="assumptions" title="Assumptions" icon="tune" meta={`${changed} changed`}>
+        <div className={s.actions}>
+          <button
+            type="button"
+            className="env-btn env-btn--tonal env-btn--sm env-btn--icon-lead env-state"
+            data-testid="ctl-assumptions-open"
+            onClick={() => openA(true)}
+          >
+            <Icon name="edit" size={18} />
+            Edit assumptions
+          </button>
+          <button
+            type="button"
+            className="env-btn env-btn--text env-btn--sm env-state"
+            data-testid="ctl-assumptions-reset"
+            disabled={!changed}
+            onClick={resetA}
+          >
+            Reset to default
+          </button>
+        </div>
+        <p className={s.note}>
+          Screening-level models (Tier 1–2), not a regulatory dispersion model such as AERMOD. Every default
+          has a cited source; values marked unverified are still to be confirmed.
+        </p>
+      </Section>
     </aside>
   );
 }

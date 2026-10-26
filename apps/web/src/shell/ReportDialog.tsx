@@ -1,7 +1,5 @@
 import {
-  Button,
   Dialog,
-  DialogActions,
   DialogBody,
   DialogContent,
   DialogSurface,
@@ -9,25 +7,112 @@ import {
   Field,
   Input,
   makeStyles,
+  mergeClasses,
 } from '@fluentui/react-components';
-import { CheckmarkCircle16Regular } from '@fluentui/react-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { buildPayload } from '../analysis/payload';
 import type { ImpactLayerId } from '../store/appStore';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
 import { viewerCommands } from '../viewer/controller';
+import { EmptyState } from './EmptyState';
+import { Icon, IconButton } from './ui';
 
 const useStyles = makeStyles({
-  surface: { width: '880px', maxWidth: '95vw' },
-  grid: { display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '12px' },
-  steps: { listStyle: 'none', padding: 0, margin: '8px 0', fontSize: '12px' },
-  step: { display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 0', color: shell.textSubtle },
-  done: { color: '#237A45' },
-  active: { color: '#242424', fontWeight: 600 },
-  preview: { width: '100%', height: '52vh', border: `1px solid ${shell.border}` },
-  meta: { fontSize: '12px', color: shell.textMuted, margin: '6px 0' },
-  err: { fontSize: '12px', color: '#B3261E' },
+  surface: { width: '1120px', maxWidth: '96vw', height: '90vh', padding: 0, overflow: 'hidden' },
+  body: { height: '100%', display: 'flex', flexDirection: 'column', gap: 0, maxHeight: 'none' },
+  cols: { flexGrow: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '380px 1fr' },
+  head: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    padding: '12px 16px 12px 24px',
+    borderBottom: '1px solid var(--outline-variant)',
+  },
+  title: {
+    flexGrow: 1,
+    fontFamily: 'var(--font-brand)',
+    fontSize: '22px',
+    lineHeight: '28px',
+    fontWeight: 400,
+  },
+  side: {
+    padding: '24px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '16px',
+    overflowY: 'auto',
+    maxHeight: 'none',
+    borderRight: '1px solid var(--outline-variant)',
+    // DialogContent brings grid-area: content; place it in the first column explicitly.
+    gridColumnStart: 1,
+    gridColumnEnd: 2,
+    gridRowStart: 1,
+    gridRowEnd: 2,
+  },
+  stepHead: { display: 'flex', alignItems: 'center', gap: '12px', fontSize: '14px', fontWeight: 500 },
+  num: {
+    width: '24px',
+    height: '24px',
+    borderRadius: '50%',
+    display: 'grid',
+    placeItems: 'center',
+    fontSize: '12px',
+    backgroundColor: 'var(--surface-container-highest)',
+    color: 'var(--on-surface-variant)',
+    flexShrink: 0,
+  },
+  numOn: { backgroundColor: 'var(--primary)', color: 'var(--on-primary)' },
+  numDone: { backgroundColor: 'var(--primary-container)', color: 'var(--on-primary-container)' },
+  stepBody: {
+    marginLeft: '11px',
+    paddingLeft: '23px',
+    paddingBottom: '4px',
+    borderLeft: '1px solid var(--outline-variant)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+  },
+  steps: { listStyle: 'none', padding: 0, margin: 0, fontSize: '13px' },
+  step: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    padding: '3px 0',
+    color: 'var(--on-surface-variant)',
+  },
+  done: { color: 'var(--primary)' },
+  active: { color: 'var(--on-surface)', fontWeight: 500 },
+  meta: { fontSize: '13px', lineHeight: '18px', color: 'var(--on-surface-variant)', margin: 0 },
+  err: {
+    fontSize: '13px',
+    padding: '8px 12px',
+    borderRadius: 'var(--radius-sm)',
+    backgroundColor: 'var(--error-container)',
+    color: 'var(--on-error-container)',
+  },
+  actions: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
+  previewPane: {
+    backgroundColor: 'var(--surface-container)',
+    display: 'flex',
+    alignItems: 'stretch',
+    justifyContent: 'center',
+    padding: '16px',
+    minHeight: 0,
+    gridColumnStart: 2,
+    gridColumnEnd: 3,
+    gridRowStart: 1,
+    gridRowEnd: 2,
+  },
+  preview: {
+    width: '100%',
+    maxWidth: '820px',
+    height: '100%',
+    border: 0,
+    borderRadius: 'var(--radius-sm)',
+    backgroundColor: '#ffffff',
+    boxShadow: 'var(--elevation-2)',
+  },
+  empty: { alignSelf: 'center' },
 });
 
 const STEPS = [
@@ -39,6 +124,21 @@ const STEPS = [
 ];
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** A readable message for a failed report request (rate limit, size limit, server error). */
+async function reportError(res: Response): Promise<string> {
+  if (res.status === 429) {
+    const wait = Number(res.headers.get('Retry-After') ?? 0);
+    return `Report limit reached for now. Try again in ${Math.max(1, Math.ceil(wait / 60))} min.`;
+  }
+  if (res.status === 413)
+    return 'The map snapshots are too large to send. Make the window smaller and try again.';
+  return `Report service returned ${res.status}`;
+}
+
+/**
+ * Full-screen report view: 1 details → 2 generate → 3 preview and download. The 3D map keeps rendering
+ * behind the dialog, so the map figures can be captured while it is open.
+ */
 export function ReportDialog() {
   const s = useStyles();
   const open = useAppStore((st) => st.ui.reportOpen);
@@ -50,7 +150,11 @@ export function ReportDialog() {
   const [preparedBy, setPreparedBy] = useState('Envelope assessment team');
   const [step, setStep] = useState(-1);
   const [error, setError] = useState<string | null>(null);
-  const [report, setReport] = useState<{ id: string; narrativeSource: string; dropped: number } | null>(null);
+  // The PDF arrives as the response body and is shown and downloaded from a blob URL.
+  const [report, setReport] = useState<{ url: string; narrativeSource: string; dropped: number } | null>(
+    null,
+  );
+  useEffect(() => () => void (report && URL.revokeObjectURL(report.url)), [report]);
 
   const run = async () => {
     const st = useAppStore.getState();
@@ -68,6 +172,8 @@ export function ReportDialog() {
         title,
         company,
         preparedBy,
+        building: st.building,
+        buildingSource: st.buildingSource,
       });
       setStep(1);
       const prev = { layer: st.impactLayer, show: st.showScenario, metric: st.dustMetric };
@@ -93,18 +199,21 @@ export function ReportDialog() {
       after.setDustMetric(prev.metric);
       if (after.showScenario !== prev.show) after.toggleShowScenario();
       setStep(2);
-      const req = fetch('/api/report', {
+      const res = await fetch('/api/report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ payload, images }),
       });
-      const res = await req;
       setStep(3);
-      if (!res.ok) throw new Error(`Report service returned ${res.status}`);
-      const body = (await res.json()) as { id: string; narrativeSource: string; dropped: number };
+      if (!res.ok) throw new Error(await reportError(res));
+      const pdf = await res.blob();
       setStep(4);
       await wait(300);
-      setReport(body);
+      setReport({
+        url: URL.createObjectURL(pdf),
+        narrativeSource: decodeURIComponent(res.headers.get('X-Narrative-Source') ?? 'unknown'),
+        dropped: Number(res.headers.get('X-Narrative-Dropped') ?? 0),
+      });
       setStep(5);
     } catch (e) {
       setError((e as Error).message);
@@ -112,81 +221,143 @@ export function ReportDialog() {
     }
   };
 
+  const generating = step >= 0 && step < 5;
+  const phase = report ? 3 : generating ? 2 : 1;
+  const num = (n: number) => (
+    <span className={mergeClasses(s.num, phase === n && s.numOn, phase > n && s.numDone)}>
+      {phase > n ? <Icon name="check" size={18} /> : n}
+    </span>
+  );
+
   return (
     <Dialog open={open} onOpenChange={(_, d) => setOpen(d.open)}>
       <DialogSurface className={s.surface} data-testid="dialog-report">
-        <DialogBody>
-          <DialogTitle>Export assessment report</DialogTitle>
-          <DialogContent>
-            <div className={s.grid}>
-              <Field label="Report title">
-                <Input value={title} onChange={(_, d) => setTitle(d.value)} data-testid="ctl-report-title" />
-              </Field>
-              <Field label="Company">
-                <Input
-                  value={company}
-                  onChange={(_, d) => setCompany(d.value)}
-                  data-testid="ctl-report-company"
-                />
-              </Field>
-              <Field label="Prepared by">
-                <Input
-                  value={preparedBy}
-                  onChange={(_, d) => setPreparedBy(d.value)}
-                  data-testid="ctl-report-preparedby"
-                />
-              </Field>
-            </div>
-            <div className={s.meta}>
-              Scenario: baseline and mitigated, PDF (A4). Numbers, tables and maps come from the model
-              results; the narrative is checked so that every figure in it appears in the tables.
-            </div>
-            {step >= 0 && (
-              <ul className={s.steps} data-testid="report-steps">
-                {STEPS.map((label, i) => (
-                  <li key={label} className={`${s.step} ${i < step ? s.done : i === step ? s.active : ''}`}>
-                    {i < step ? <CheckmarkCircle16Regular /> : <span style={{ width: 16 }} />}
-                    {label}
-                    {i === step && step < 5 ? '…' : ''}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {error && <div className={s.err}>Export failed: {error}</div>}
-            {report && (
-              <>
-                <div className={s.meta} data-testid="report-ready">
-                  Narrative: {report.narrativeSource}. Sentences removed by the figure check: {report.dropped}
-                  .
+        <DialogBody className={s.body}>
+          <div className={s.head}>
+            <Icon name="description" size={24} />
+            <DialogTitle className={s.title}>Export assessment report</DialogTitle>
+            <IconButton icon="close" label="Close" testId="ctl-report-close" onClick={() => setOpen(false)} />
+          </div>
+          <div className={s.cols}>
+            <DialogContent className={mergeClasses(s.side, 'env-scroll')}>
+              <div className={s.stepHead}>
+                {num(1)}
+                Report details
+              </div>
+              <div className={s.stepBody}>
+                <Field label="Report title">
+                  <Input
+                    value={title}
+                    onChange={(_, d) => setTitle(d.value)}
+                    data-testid="ctl-report-title"
+                  />
+                </Field>
+                <Field label="Company">
+                  <Input
+                    value={company}
+                    onChange={(_, d) => setCompany(d.value)}
+                    data-testid="ctl-report-company"
+                  />
+                </Field>
+                <Field label="Prepared by">
+                  <Input
+                    value={preparedBy}
+                    onChange={(_, d) => setPreparedBy(d.value)}
+                    data-testid="ctl-report-preparedby"
+                  />
+                </Field>
+                <p className={s.meta}>
+                  Before and after mitigation, A4 PDF. Numbers, tables and maps come from the model results;
+                  the narrative is checked so that every figure in it appears in the tables.
+                </p>
+              </div>
+              <div className={s.stepHead}>
+                {num(2)}
+                Generate
+              </div>
+              <div className={s.stepBody}>
+                {step >= 0 && (
+                  <ul className={s.steps} data-testid="report-steps">
+                    {STEPS.map((label, i) => (
+                      <li
+                        key={label}
+                        className={mergeClasses(s.step, i < step && s.done, i === step && s.active)}
+                      >
+                        <Icon
+                          name={
+                            i < step
+                              ? 'check_circle'
+                              : i === step && step < 5
+                                ? 'progress_activity'
+                                : 'radio_button_unchecked'
+                          }
+                          size={18}
+                        />
+                        {label}
+                        {i === step && step < 5 ? '…' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {error && <div className={s.err}>Export failed: {error}</div>}
+                <div className={s.actions}>
+                  <button
+                    type="button"
+                    className={mergeClasses(
+                      'env-btn env-btn--icon-lead env-state',
+                      report ? 'env-btn--outlined' : 'env-btn--filled',
+                    )}
+                    disabled={!results || generating}
+                    onClick={run}
+                    data-testid="ctl-report-generate"
+                  >
+                    <Icon name={report ? 'refresh' : 'play_arrow'} size={18} />
+                    {report ? 'Generate again' : 'Generate report'}
+                  </button>
                 </div>
-                <iframe className={s.preview} title="Report preview" src={`/api/report/${report.id}.html`} />
-              </>
-            )}
-          </DialogContent>
-          <DialogActions>
-            {report && (
-              <Button
-                as="a"
-                href={`/api/report/${report.id}.pdf`}
-                target="_blank"
-                appearance="primary"
-                data-testid="ctl-report-download"
-              >
-                Open PDF
-              </Button>
-            )}
-            <Button
-              appearance={report ? 'secondary' : 'primary'}
-              disabled={!results || (step >= 0 && step < 5)}
-              onClick={run}
-              data-testid="ctl-report-generate"
-            >
-              {report ? 'Generate again' : 'Generate report'}
-            </Button>
-            <Button onClick={() => setOpen(false)} data-testid="ctl-report-close">
-              Close
-            </Button>
-          </DialogActions>
+              </div>
+              <div className={s.stepHead}>
+                {num(3)}
+                Preview and download
+              </div>
+              <div className={s.stepBody}>
+                {report ? (
+                  <>
+                    <p className={s.meta} data-testid="report-ready">
+                      Narrative: {report.narrativeSource}. Sentences removed by the figure check:{' '}
+                      {report.dropped}.
+                    </p>
+                    <div className={s.actions}>
+                      <a
+                        className="env-btn env-btn--filled env-btn--icon-lead env-state"
+                        href={report.url}
+                        download="Envelope-assessment-report.pdf"
+                        data-testid="ctl-report-download"
+                      >
+                        <Icon name="download" size={18} />
+                        Download PDF
+                      </a>
+                    </div>
+                  </>
+                ) : (
+                  <p className={s.meta}>The preview appears on the right once the report is generated.</p>
+                )}
+              </div>
+            </DialogContent>
+            <div className={s.previewPane}>
+              {report ? (
+                <iframe className={s.preview} title="Report preview" src={report.url} />
+              ) : (
+                <div className={s.empty}>
+                  <EmptyState
+                    icon="article"
+                    title={generating ? 'Generating the report…' : 'No preview yet'}
+                    text="Fill in the details and generate the report to preview it page by page."
+                  />
+                </div>
+              )}
+            </div>
+          </div>
         </DialogBody>
       </DialogSurface>
     </Dialog>

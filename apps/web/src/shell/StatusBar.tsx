@@ -3,40 +3,44 @@ import { DATA_SOURCES } from '@envelope/data';
 import type { FreshnessState } from '@envelope/data';
 import { calendarMonthFor, formatHour, phaseForMonth, toSchedule, totalMonths } from '@envelope/models';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
+import { Icon } from './ui';
 
 const useStyles = makeStyles({
   root: {
-    height: '24px',
+    height: '32px',
     flexShrink: 0,
     display: 'flex',
     alignItems: 'center',
-    backgroundColor: shell.chrome,
-    borderTop: `1px solid ${shell.border}`,
-    fontSize: '11px',
-    color: shell.textMuted,
+    gap: '4px',
+    padding: '0 12px 0 96px',
+    backgroundColor: 'var(--surface)',
+    fontSize: '12px',
+    color: 'var(--on-surface-variant)',
     fontVariantNumeric: 'tabular-nums',
     whiteSpace: 'nowrap',
     overflow: 'hidden',
   },
   item: {
-    paddingLeft: '10px',
-    paddingRight: '10px',
-    borderRight: `1px solid ${shell.border}`,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '0 10px',
     lineHeight: '24px',
+    borderRadius: 'var(--radius-full)',
   },
   cursor: { minWidth: '196px' },
   spacer: { flexGrow: 1 },
   source: { display: 'inline-flex', alignItems: 'center', gap: '4px', marginRight: '10px' },
-  dot: { width: '7px', height: '7px', borderRadius: '50%', display: 'inline-block' },
+  dot: { width: '8px', height: '8px', borderRadius: '50%', display: 'inline-block' },
 });
 
+// Freshness dots; pairs with the text in the tooltip, so colour never carries meaning alone.
 const STATE_COLOUR: Record<FreshnessState, string> = {
-  'not-loaded': '#BDBDBD',
-  loading: '#8A8A8A',
-  live: '#237A45',
-  cached: '#B8860B',
-  error: '#C4314B',
+  'not-loaded': 'var(--outline-variant)',
+  loading: 'var(--outline)',
+  live: 'var(--primary)',
+  cached: '#d29e00',
+  error: 'var(--error)',
 };
 
 const STATE_TEXT: Record<FreshnessState, string> = {
@@ -92,18 +96,22 @@ export function StatusBar() {
   return (
     <footer className={s.root} data-testid="panel-statusbar">
       <span className={`${s.item} ${s.cursor}`} data-testid="status-cursor">
+        <Icon name="my_location" size={18} />
         {cursor ? `${cursor.lat.toFixed(5)}° N, ${cursor.lon.toFixed(5)}° E` : 'Cursor: –'}
       </span>
       <Tooltip content="Sun position and shadows use this date and hour" relationship="description">
         <span className={s.item} data-testid="status-hour" tabIndex={0}>
+          <Icon name="schedule" size={18} />
           {results ? results.baseline.selected.dateLabel : `15 ${calMonth} ${weatherYear}`},{' '}
           {formatHour(hour)} IST
         </span>
       </Tooltip>
       <span className={s.item} data-testid="status-month">
+        <Icon name="construction" size={18} />
         Month {Math.min(constructionMonth, total)}/{total} · {phase.label}
       </span>
       <span className={s.item} data-testid="status-camera">
+        <Icon name="videocam" size={18} />
         {view ? `Camera ${view.rangeM.toLocaleString('en-IN')} m · ${view.headingDeg}°` : 'Camera –'}
       </span>
       <span className={s.spacer} />

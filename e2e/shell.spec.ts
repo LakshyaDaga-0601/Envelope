@@ -36,7 +36,9 @@ test.describe('app shell', () => {
     const name = page.getByTestId('ctl-project-name');
     await name.fill('Sector 65 tower');
     await name.press('Enter');
-    await expect(page).toHaveTitle('Sector 65 tower · Envelope');
+    await expect(name).toHaveValue('Sector 65 tower');
+    // The browser tab always reads "Envelope", whatever the project is called.
+    await expect(page).toHaveTitle('Envelope');
     await page.reload();
     await expect(page.getByTestId('ctl-project-name')).toHaveValue('Sector 65 tower');
   });

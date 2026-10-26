@@ -3,11 +3,15 @@ import type { EngineInput } from '@envelope/models';
 import { NO_MITIGATIONS, withOverrides } from '@envelope/models';
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '../store/appStore';
-import { demoBuilding } from '../viewer/site';
 import { compute } from './client';
 
-/** Loads site data once, then reruns baseline + mitigated whenever the scenario changes. */
+/**
+ * Loads site data for the building's location (again whenever it moves), then reruns baseline +
+ * mitigated whenever the building or the scenario changes.
+ */
 export function useAnalysis() {
+  const building = useAppStore((s) => s.building);
+  const { lat, lon } = building.site;
   const siteData = useAppStore((s) => s.siteData);
   const scenario = useAppStore((s) => s.scenario);
   const mitigations = useAppStore((s) => s.mitigations);
@@ -17,7 +21,8 @@ export function useAnalysis() {
   const runId = useRef(0);
 
   useEffect(() => {
-    const { site } = demoBuilding;
+    const site = { lat, lon };
+    let cancelled = false;
     const year = useAppStore.getState().scenario.weatherYear;
     const offline = new URLSearchParams(window.location.search).get('offline') === '1' ? '&offline=1' : '';
     void (async () => {
@@ -25,8 +30,9 @@ export function useAnalysis() {
         const res = await fetch(`/api/site-data?lat=${site.lat}&lon=${site.lon}&year=${year}${offline}`);
         if (!res.ok) throw new Error(`site-data ${res.status}`);
         const data = (await res.json()) as SiteData;
-        useAppStore.getState().setSiteData(data, 'ready');
+        if (!cancelled) useAppStore.getState().setSiteData(data, 'ready');
       } catch {
+        if (cancelled) return;
         useAppStore.getState().setSiteData(null, 'error');
         // GHG and logistics still run without weather.
         useAppStore.getState().setSiteData(
@@ -58,18 +64,25 @@ export function useAnalysis() {
         );
       }
     })();
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [lat, lon]);
 
   useEffect(() => {
-    if (!siteData) return;
+    // Site data for a previous location is still in the store until the refetch lands.
+    if (!siteData || siteData.site.lat !== lat || siteData.site.lon !== lon) {
+      ready.current = null;
+      return;
+    }
     ready.current = compute().init({
-      spec: demoBuilding,
+      spec: building,
       weatherYear: siteData.weatherYear,
       weather: siteData.weather?.values ?? null,
       air: siteData.airQuality?.values ?? null,
       osm: siteData.osm,
     });
-  }, [siteData]);
+  }, [siteData, building, lat, lon]);
 
   useEffect(() => {
     if (!siteData || !ready.current) return;
@@ -100,6 +113,7 @@ export function useAnalysis() {
     return () => window.clearTimeout(timer);
   }, [
     siteData,
+    building,
     scenario.constructionMonth,
     scenario.dayOfMonth,
     scenario.hour,

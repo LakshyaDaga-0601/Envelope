@@ -1,7 +1,18 @@
 import type { SiteData } from '@envelope/data';
-import type { Assumptions, Mitigations, ProgrammeMonths, ScenarioResult } from '@envelope/models';
+import type {
+  Assumptions,
+  BuildingSpec,
+  Mitigations,
+  ProgrammeMonths,
+  ScenarioResult,
+} from '@envelope/models';
 import { NO_MITIGATIONS, hashObject, weatherYearFor } from '@envelope/models';
 import { create } from 'zustand';
+import { DATA_SHEET_OPEN_MIN_HEIGHT } from '../hooks/useLayoutMode';
+import { clearImportedModel } from '../import/persist';
+import type { ThemeMode } from '../theme/theme';
+import { loadThemeMode, saveThemeMode } from '../theme/theme';
+import { demoBuilding } from '../viewer/site';
 
 export type RibbonTab = 'project' | 'site' | 'analysis' | 'mitigation' | 'report';
 export type DataSheetTab = 'climate' | 'dust' | 'heat' | 'ghg' | 'assumptions';
@@ -40,7 +51,17 @@ export interface CameraView {
   metresPerPixel: number;
 }
 
-export type SiteLayerId = 'basemap' | 'building' | 'shadows';
+export type SiteLayerId = 'basemap' | 'building' | 'shadows' | 'model';
+
+/** Where the building spec came from: the committed demo, an IFC file or a mesh-only file (D-027). */
+export interface BuildingSource {
+  kind: 'demo' | 'ifc' | 'mesh';
+  fileName?: string;
+  /** Bearing of the mesh's model +Y axis (true north + dialog rotation), degrees clockwise. */
+  modelHeadingDeg?: number;
+  /** Metres per mesh unit (OBJ files drawn in centimetres or millimetres); 1 for IFC and glTF. */
+  modelScale?: number;
+}
 export type ImpactLayerId = 'dust' | 'ts' | 'utci' | 'ghg';
 export type DustMetric = 'hour' | 'day';
 
@@ -60,6 +81,13 @@ export interface UiState {
   playing: boolean;
   helpOpen: boolean;
   reportOpen: boolean;
+  assumptionsOpen: boolean;
+  importOpen: boolean;
+  datePickerOpen: boolean;
+  theme: ThemeMode;
+  /** Open state of collapsible sheet sections, by section id (absent = the section's default). */
+  sections: Record<string, boolean>;
+  searchQuery: string;
 }
 
 export interface AppState {
@@ -70,6 +98,13 @@ export interface AppState {
   basemap: BasemapStatus;
   view: CameraView | null;
   cursor: { lat: number; lon: number } | null;
+  /** The building every model, the map and the report read (CLAUDE.md §3). Starts as the demo. */
+  building: BuildingSpec;
+  buildingSource: BuildingSource;
+  /** Blob URL of the imported model's mesh (.glb), shown in the finishing phase; null for the demo. */
+  modelUrl: string | null;
+  /** Assumption ids the import set (basements), cleared again by resetBuilding. */
+  importedAssumptions: (keyof Assumptions)[];
   /** True once the building has been placed on the ground. */
   buildingPlaced: boolean;
   /** Ground height used for placement (ellipsoidal m) and where it came from. */
@@ -86,6 +121,21 @@ export interface AppState {
   togglePlaying: () => void;
   setHelpOpen: (open: boolean) => void;
   setReportOpen: (open: boolean) => void;
+  setAssumptionsOpen: (open: boolean) => void;
+  setImportOpen: (open: boolean) => void;
+  /** Replaces the building after the import dialog validated it; the pipeline reruns from it. */
+  setBuilding: (
+    spec: BuildingSpec,
+    source: BuildingSource,
+    opts?: { modelUrl?: string | null; assumptions?: Partial<Assumptions> },
+  ) => void;
+  resetBuilding: () => void;
+  /** Restores the persisted mesh of an imported building after a reload. */
+  setModelUrl: (url: string | null) => void;
+  setDatePickerOpen: (open: boolean) => void;
+  toggleTheme: () => void;
+  setSectionOpen: (id: string, open: boolean) => void;
+  setSearchQuery: (q: string) => void;
   toggleLayer: (id: SiteLayerId) => void;
   setBasemap: (status: BasemapStatus) => void;
   setView: (view: CameraView) => void;
@@ -188,6 +238,36 @@ function saveProjectName(name: string): void {
   }
 }
 
+const BUILDING_KEY = 'envelope.building';
+
+interface SavedBuilding {
+  spec: BuildingSpec;
+  source: BuildingSource;
+  importedAssumptions: (keyof Assumptions)[];
+  assumptions: Partial<Assumptions>;
+}
+
+/** The imported building survives a reload (per-viewer convenience); the demo is the fallback. */
+function loadBuilding(): SavedBuilding | null {
+  try {
+    const raw = window.localStorage.getItem(BUILDING_KEY);
+    return raw ? (JSON.parse(raw) as SavedBuilding) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveBuilding(saved: SavedBuilding | null): void {
+  try {
+    if (saved) window.localStorage.setItem(BUILDING_KEY, JSON.stringify(saved));
+    else window.localStorage.removeItem(BUILDING_KEY);
+  } catch {
+    // Storage unavailable: the import still applies for this session.
+  }
+}
+
+const saved = loadBuilding();
+
 const wrapHour = (h: number) => ((Math.round(h) % 24) + 24) % 24;
 
 export const useAppStore = create<AppState>()((set) => ({
@@ -195,18 +275,30 @@ export const useAppStore = create<AppState>()((set) => ({
   scenario: { hour: 14, constructionMonth: 7, dayOfMonth: 15, weatherYear: weatherYearFor(new Date()) },
   ui: {
     ribbonTab: 'project',
-    leftPanelOpen: true,
-    inspectorOpen: true,
-    dataSheetOpen: false,
+    // Dropdown state of Layers and Inspector when they are not docked (hooks/useLayoutMode, D-028).
+    leftPanelOpen: false,
+    inspectorOpen: false,
+    // Short windows start with the data sheet collapsed so the map keeps its height.
+    dataSheetOpen: typeof window === 'undefined' || window.innerHeight >= DATA_SHEET_OPEN_MIN_HEIGHT,
     dataSheetTab: 'climate',
     playing: false,
     helpOpen: false,
     reportOpen: false,
+    assumptionsOpen: false,
+    importOpen: false,
+    datePickerOpen: false,
+    theme: loadThemeMode(),
+    sections: {},
+    searchQuery: '',
   },
-  layers: { basemap: true, building: true, shadows: true },
+  layers: { basemap: true, building: true, shadows: true, model: true },
   basemap: { state: 'loading', kind: null, notice: null },
   view: null,
   cursor: null,
+  building: saved?.spec ?? demoBuilding,
+  buildingSource: saved?.source ?? { kind: 'demo' },
+  modelUrl: null,
+  importedAssumptions: saved?.importedAssumptions ?? [],
   buildingPlaced: false,
   ground: null,
   setProjectName: (name) => {
@@ -228,6 +320,70 @@ export const useAppStore = create<AppState>()((set) => ({
   togglePlaying: () => set((s) => ({ ui: { ...s.ui, playing: !s.ui.playing } })),
   setHelpOpen: (open) => set((s) => ({ ui: { ...s.ui, helpOpen: open } })),
   setReportOpen: (open) => set((s) => ({ ui: { ...s.ui, reportOpen: open } })),
+  setAssumptionsOpen: (open) => set((s) => ({ ui: { ...s.ui, assumptionsOpen: open } })),
+  setImportOpen: (open) => set((s) => ({ ui: { ...s.ui, importOpen: open } })),
+  setBuilding: (spec, source, opts = {}) =>
+    set((s) => {
+      if (s.modelUrl && s.modelUrl !== opts.modelUrl) URL.revokeObjectURL(s.modelUrl);
+      const assumptions = { ...s.assumptions };
+      for (const k of s.importedAssumptions) delete assumptions[k];
+      Object.assign(assumptions, opts.assumptions ?? {});
+      const importedAssumptions = Object.keys(opts.assumptions ?? {}) as (keyof Assumptions)[];
+      saveBuilding({
+        spec,
+        source,
+        importedAssumptions,
+        assumptions: opts.assumptions ?? {},
+      });
+      const moved = spec.site.lat !== s.building.site.lat || spec.site.lon !== s.building.site.lon;
+      const projectName = `${spec.name}, construction phase`;
+      saveProjectName(projectName);
+      return {
+        building: spec,
+        buildingSource: source,
+        modelUrl: opts.modelUrl ?? null,
+        importedAssumptions,
+        assumptions,
+        projectName,
+        programmeOverride: null,
+        results: null,
+        buildingPlaced: false,
+        ...(moved ? { siteData: null, dataState: 'loading' as const } : {}),
+      };
+    }),
+  resetBuilding: () =>
+    set((s) => {
+      if (s.modelUrl) URL.revokeObjectURL(s.modelUrl);
+      saveBuilding(null);
+      void clearImportedModel();
+      const assumptions = { ...s.assumptions };
+      for (const k of s.importedAssumptions) delete assumptions[k];
+      const moved =
+        s.building.site.lat !== demoBuilding.site.lat || s.building.site.lon !== demoBuilding.site.lon;
+      saveProjectName(DEFAULT_PROJECT_NAME);
+      return {
+        building: demoBuilding,
+        buildingSource: { kind: 'demo' },
+        modelUrl: null,
+        importedAssumptions: [],
+        assumptions,
+        projectName: DEFAULT_PROJECT_NAME,
+        programmeOverride: null,
+        results: null,
+        buildingPlaced: false,
+        ...(moved ? { siteData: null, dataState: 'loading' as const } : {}),
+      };
+    }),
+  setModelUrl: (modelUrl) => set({ modelUrl }),
+  setDatePickerOpen: (open) => set((s) => ({ ui: { ...s.ui, datePickerOpen: open } })),
+  toggleTheme: () =>
+    set((s) => {
+      const theme: ThemeMode = s.ui.theme === 'dark' ? 'light' : 'dark';
+      saveThemeMode(theme);
+      return { ui: { ...s.ui, theme } };
+    }),
+  setSectionOpen: (id, open) => set((s) => ({ ui: { ...s.ui, sections: { ...s.ui.sections, [id]: open } } })),
+  setSearchQuery: (searchQuery) => set((s) => ({ ui: { ...s.ui, searchQuery } })),
   toggleLayer: (id) => set((s) => ({ layers: { ...s.layers, [id]: !s.layers[id] } })),
   setBasemap: (basemap) => set({ basemap }),
   setView: (view) => set({ view }),
@@ -237,7 +393,8 @@ export const useAppStore = create<AppState>()((set) => ({
 
   siteData: null,
   dataState: 'loading',
-  assumptions: {},
+  // Assumptions an import set (basements) are restored with the imported building.
+  assumptions: saved?.assumptions ?? {},
   // Demo default: the mitigated scenario starts from the CPCB minimum dust measures.
   mitigations: { ...NO_MITIGATIONS, ...PRESETS.cpcb },
   preset: 'cpcb',

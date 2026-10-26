@@ -1,65 +1,146 @@
 import type { BrandVariants, Theme } from '@fluentui/react-components';
-import { createLightTheme } from '@fluentui/react-components';
+import { createDarkTheme, createLightTheme } from '@fluentui/react-components';
 
 /**
- * Brand colours (docs/DECISIONS.md D-009, D-010).
- * WORDMARK_GREEN is the "Env" in the logo on the dark title bar (contrast 4.7:1).
- * Interactive fills use brand80 = #237A45 so white 12–13 px text passes 4.5:1 (5.3:1).
+ * Envelope theme (docs/DECISIONS.md D-010, D-024). Colours live as CSS custom properties in tokens.css,
+ * switched by <html data-theme>. Fluent components (dialogs, tooltips, sliders, inputs) are pointed at
+ * those properties, so one Fluent theme follows both light and dark.
  */
-export const WORDMARK_GREEN = '#2F9E5B';
-export const TITLE_BAR_BG = '#1E2125';
+export type ThemeMode = 'light' | 'dark';
 
-type Rgb = [number, number, number];
+/** CSS custom property reference, e.g. v('primary') → 'var(--primary)'. */
+export const v = (name: string) => `var(--${name})`;
 
-const hexToRgb = (hex: string): Rgb => [
-  parseInt(hex.slice(1, 3), 16),
-  parseInt(hex.slice(3, 5), 16),
-  parseInt(hex.slice(5, 7), 16),
-];
-const rgbToHex = (c: Rgb) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
-const mix = (a: Rgb, b: Rgb, t: number): Rgb => [
-  a[0] + (b[0] - a[0]) * t,
-  a[1] + (b[1] - a[1]) * t,
-  a[2] + (b[2] - a[2]) * t,
-];
-
-/** 16-step ramp: 10 (darkest) → 80 (#237A45, primary fill) → 160 (lightest tint). */
-function buildRamp(dark: string, mid: string, light: string): BrandVariants {
-  const d = hexToRgb(dark);
-  const m = hexToRgb(mid);
-  const l = hexToRgb(light);
-  const out: Record<number, string> = {};
-  for (let step = 10; step <= 160; step += 10) {
-    out[step] = step <= 80 ? rgbToHex(mix(d, m, (step - 10) / 70)) : rgbToHex(mix(m, l, (step - 80) / 80));
-  }
-  return out as unknown as BrandVariants;
-}
-
-export const brandRamp = buildRamp('#06160D', '#237A45', '#EEF7F1');
-
-const base = createLightTheme(brandRamp);
-
-export const envelopeTheme: Theme = {
-  ...base,
-  fontFamilyBase: '"Segoe UI", "Segoe UI Web (West European)", Inter, system-ui, -apple-system, sans-serif',
-  fontSizeBase100: '10px',
-  fontSizeBase200: '12px',
-  fontSizeBase300: '13px',
-  fontSizeBase400: '14px',
-  lineHeightBase200: '16px',
-  lineHeightBase300: '18px',
-  borderRadiusSmall: '2px',
-  borderRadiusMedium: '3px',
-  borderRadiusLarge: '4px',
-  borderRadiusXLarge: '4px',
+// 16-step brand ramp around #237A45; only used for Fluent tokens not mapped below.
+const brand: BrandVariants = {
+  10: '#020905',
+  20: '#0B1F13',
+  30: '#0F331D',
+  40: '#124126',
+  50: '#15502F',
+  60: '#185F38',
+  70: '#1C6F41',
+  80: '#237A45',
+  90: '#3A8A57',
+  100: '#509A69',
+  110: '#66AA7C',
+  120: '#7CBA8F',
+  130: '#93C9A3',
+  140: '#AAD8B7',
+  150: '#C2E7CB',
+  160: '#DAF5E0',
 };
 
-/** Neutral greys used by shell chrome (panels are white with 1 px borders). */
-export const shell = {
-  border: '#E1E1E1',
-  chrome: '#F5F5F5',
-  chromeAlt: '#FAFAFA',
-  textMuted: '#616161',
-  textSubtle: '#8A8A8A',
-  viewportBg: '#DADDE0',
-} as const;
+const mix = (token: string, pct: number, base = 'on-surface') =>
+  `color-mix(in srgb, ${v(base)} ${pct}%, ${v(token)})`;
+
+const mapped: Partial<Theme> = {
+  fontFamilyBase: v('font-plain'),
+  fontFamilyNumeric: v('font-plain'),
+  fontFamilyMonospace: v('font-mono'),
+  fontSizeBase100: '11px',
+  fontSizeBase200: '12px',
+  fontSizeBase300: '14px',
+  fontSizeBase400: '16px',
+  fontSizeBase500: '20px',
+  fontSizeBase600: '24px',
+  lineHeightBase200: '16px',
+  lineHeightBase300: '20px',
+  lineHeightBase400: '24px',
+  lineHeightBase500: '28px',
+  lineHeightBase600: '32px',
+  fontWeightSemibold: 500,
+  borderRadiusSmall: '4px',
+  borderRadiusMedium: '8px',
+  borderRadiusLarge: '12px',
+  borderRadiusXLarge: '28px',
+
+  colorNeutralForeground1: v('on-surface'),
+  colorNeutralForeground1Hover: v('on-surface'),
+  colorNeutralForeground1Pressed: v('on-surface'),
+  colorNeutralForeground2: v('on-surface-variant'),
+  colorNeutralForeground2Hover: v('on-surface'),
+  colorNeutralForeground2Pressed: v('on-surface'),
+  colorNeutralForeground3: v('on-surface-variant'),
+  colorNeutralForeground4: v('on-surface-variant'),
+  colorNeutralForegroundDisabled: mix('surface', 38),
+  colorNeutralForegroundOnBrand: v('on-primary'),
+  colorNeutralForegroundInverted: v('inverse-on-surface'),
+  colorNeutralBackground1: v('surface-container-high'),
+  colorNeutralBackground1Hover: mix('surface-container-high', 8),
+  colorNeutralBackground1Pressed: mix('surface-container-high', 10),
+  colorNeutralBackground1Selected: v('secondary-container'),
+  colorNeutralBackground2: v('surface-container'),
+  colorNeutralBackground3: v('surface-container-low'),
+  colorNeutralBackground4: v('surface-container-lowest'),
+  colorNeutralBackground5: v('surface-container-highest'),
+  colorNeutralBackground6: v('surface-container-highest'),
+  colorNeutralBackgroundInverted: v('inverse-surface'),
+  colorNeutralBackgroundDisabled: mix('surface', 12),
+  colorNeutralStencil1: v('surface-container-highest'),
+  colorNeutralStencil2: v('surface-container-high'),
+  colorNeutralStroke1: v('outline'),
+  colorNeutralStroke1Hover: v('on-surface'),
+  colorNeutralStroke1Pressed: v('on-surface'),
+  colorNeutralStroke2: v('outline-variant'),
+  colorNeutralStroke3: v('outline-variant'),
+  colorNeutralStrokeAccessible: v('outline'),
+  colorNeutralStrokeAccessibleHover: v('on-surface'),
+  colorNeutralStrokeDisabled: mix('surface', 12),
+  colorBrandBackground: v('primary'),
+  colorBrandBackgroundHover: `color-mix(in srgb, ${v('on-primary')} 8%, ${v('primary')})`,
+  colorBrandBackgroundPressed: `color-mix(in srgb, ${v('on-primary')} 12%, ${v('primary')})`,
+  colorBrandBackground2: v('primary-container'),
+  colorBrandForeground1: v('primary'),
+  colorBrandForeground2: v('on-primary-container'),
+  colorBrandForegroundLink: v('tertiary'),
+  colorBrandForegroundLinkHover: v('tertiary'),
+  colorBrandStroke1: v('primary'),
+  colorBrandStroke2: v('primary-container'),
+  colorCompoundBrandBackground: v('primary'),
+  colorCompoundBrandBackgroundHover: v('primary'),
+  colorCompoundBrandBackgroundPressed: v('primary'),
+  colorCompoundBrandForeground1: v('primary'),
+  colorCompoundBrandStroke: v('primary'),
+  colorCompoundBrandStrokeHover: v('primary'),
+  colorCompoundBrandStrokePressed: v('primary'),
+  colorStrokeFocus2: v('tertiary'),
+  colorBackgroundOverlay: v('scrim'),
+  colorPaletteRedForeground1: v('error'),
+  colorPaletteRedBorder2: v('error'),
+  shadow4: v('elevation-1'),
+  shadow8: v('elevation-2'),
+  shadow16: v('elevation-2'),
+  shadow28: v('elevation-3'),
+  shadow64: v('elevation-3'),
+};
+
+export const fluentThemes: Record<ThemeMode, Theme> = {
+  light: { ...createLightTheme(brand), ...mapped },
+  dark: { ...createDarkTheme(brand), ...mapped },
+};
+
+const THEME_KEY = 'envelope.theme';
+
+export function loadThemeMode(): ThemeMode {
+  try {
+    const saved = window.localStorage.getItem(THEME_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Storage unavailable: fall through to the system preference.
+  }
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export function saveThemeMode(mode: ThemeMode): void {
+  try {
+    window.localStorage.setItem(THEME_KEY, mode);
+  } catch {
+    // Storage unavailable (private mode): the choice still applies for this session.
+  }
+}
+
+/** Reads a token's current computed value, for canvas-based renderers (ECharts) that cannot take var(). */
+export function cssToken(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+}

@@ -75,7 +75,7 @@ export async function setupBasemap(
   }
   Cesium.Ion.defaultAccessToken = token;
   try {
-    // No geocoder is used anywhere in Envelope, which satisfies Google's geocoder restriction.
+    // With Google tiles, address search uses Google geocoding through ion (viewer geocode), as Google requires.
     const tileset = await Cesium.createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true });
     viewer.scene.primitives.add(tileset);
     viewer.scene.globe.show = false;

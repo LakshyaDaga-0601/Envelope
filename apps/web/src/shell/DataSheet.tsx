@@ -1,114 +1,92 @@
-import { Tooltip, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
-import { ChevronDown16Regular, ChevronUp16Regular } from '@fluentui/react-icons';
+import { Tooltip, makeStyles, mergeClasses } from '@fluentui/react-components';
 import type { Assumptions } from '@envelope/models';
 import { PARAMS } from '@envelope/models';
 import type { ReactNode } from 'react';
 import { fmt } from '../analysis/kpis';
 import type { DataSheetTab } from '../store/appStore';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
 import { EmptyState } from './EmptyState';
+import { Icon } from './ui';
 
 const useStyles = makeStyles({
   root: {
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
-    backgroundColor: '#FFFFFF',
-    borderTop: `1px solid ${shell.border}`,
+    backgroundColor: 'var(--surface-container-lowest)',
+    borderRadius: 'var(--radius-lg) var(--radius-lg) 0 0',
+    overflow: 'hidden',
   },
-  body: { height: '220px', overflow: 'auto' },
+  body: { height: '208px', overflow: 'auto', borderTop: '1px solid var(--outline-variant)' },
   strip: {
-    height: '26px',
+    height: '48px',
     display: 'flex',
     alignItems: 'stretch',
-    backgroundColor: shell.chrome,
-    borderTop: `1px solid ${shell.border}`,
     paddingLeft: '8px',
+    paddingRight: '4px',
   },
-  tab: {
-    fontFamily: 'inherit',
-    fontSize: '12px',
-    padding: '0 14px',
-    border: 'none',
-    borderRight: `1px solid ${shell.border}`,
-    backgroundColor: 'transparent',
-    color: shell.textMuted,
-    cursor: 'pointer',
-    ':hover': { backgroundColor: '#EBEBEB', color: '#242424' },
-    ':focus-visible': { outline: `2px solid ${tokens.colorBrandStroke1}`, outlineOffset: '-2px' },
-  },
-  tabActive: {
-    backgroundColor: '#FFFFFF',
-    color: tokens.colorBrandForeground1,
-    fontWeight: 600,
-    boxShadow: `inset 0 -2px 0 ${tokens.colorBrandStroke1}`,
-    ':hover': { backgroundColor: '#FFFFFF', color: tokens.colorBrandForeground1 },
-  },
-  spacer: { flexGrow: 1 },
-  toggle: {
-    width: '30px',
-    border: 'none',
-    backgroundColor: 'transparent',
-    color: shell.textMuted,
-    cursor: 'pointer',
+  title: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'center',
-    ':hover': { backgroundColor: '#EBEBEB' },
+    gap: '8px',
+    padding: '0 16px 0 8px',
+    fontSize: '14px',
+    fontWeight: 500,
+    color: 'var(--on-surface)',
   },
-  table: {
-    borderCollapse: 'collapse',
+  tab: {
+    position: 'relative',
+    fontFamily: 'var(--font-plain)',
+    fontSize: '14px',
+    fontWeight: 500,
+    letterSpacing: '0.1px',
+    padding: '0 16px',
+    border: 'none',
+    backgroundColor: 'transparent',
+    color: 'var(--on-surface-variant)',
+    cursor: 'pointer',
+  },
+  tabActive: {
+    color: 'var(--primary)',
+    '::after': {
+      content: '""',
+      position: 'absolute',
+      left: '12px',
+      right: '12px',
+      bottom: 0,
+      height: '3px',
+      borderRadius: '3px 3px 0 0',
+      backgroundColor: 'var(--primary)',
+    },
+  },
+  spacer: { flexGrow: 1 },
+  toggle: { alignSelf: 'center' },
+  table: { minWidth: '100%' },
+  caption: {
     fontSize: '12px',
-    fontVariantNumeric: 'tabular-nums',
-    minWidth: '100%',
+    color: 'var(--on-surface-variant)',
+    padding: '10px 12px 6px',
+    letterSpacing: '0.2px',
   },
-  th: {
-    position: 'sticky',
-    top: 0,
-    backgroundColor: '#F3F3F3',
-    textAlign: 'right',
-    fontWeight: 600,
-    padding: '3px 8px',
-    borderBottom: `1px solid ${shell.border}`,
-    borderRight: '1px solid #E6E6E6',
-    whiteSpace: 'nowrap',
-    fontSize: '11px',
-    color: '#3B3B3B',
-  },
-  td: {
-    textAlign: 'right',
-    padding: '2px 8px',
-    borderBottom: '1px solid #EEEEEE',
-    borderRight: '1px solid #F2F2F2',
-    whiteSpace: 'nowrap',
-  },
-  l: { textAlign: 'left' },
-  sel: { backgroundColor: '#EEF7F1' },
-  caption: { fontSize: '11px', color: shell.textMuted, padding: '6px 8px 4px' },
-  two: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' },
+  two: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' },
 });
 
 function Grid({ head, rows, highlight }: { head: string[]; rows: ReactNode[][]; highlight?: number }) {
   const s = useStyles();
   return (
-    <table className={s.table}>
+    <table className={mergeClasses('env-table', s.table)}>
       <thead>
         <tr>
-          {head.map((h, i) => (
-            <th key={h} className={mergeClasses(s.th, i === 0 && s.l)}>
-              {h}
-            </th>
+          {head.map((h) => (
+            <th key={h}>{h}</th>
           ))}
         </tr>
       </thead>
       <tbody>
         {rows.map((r, i) => (
-          <tr key={i} className={i === highlight ? s.sel : undefined}>
+          <tr key={i} className={i === highlight ? 'is-selected' : undefined}>
             {r.map((c, j) => (
-              <td key={j} className={mergeClasses(s.td, j === 0 && s.l)}>
-                {c}
-              </td>
+              <td key={j}>{c}</td>
             ))}
           </tr>
         ))}
@@ -292,6 +270,7 @@ function Body({ tab }: { tab: DataSheetTab }) {
   );
 }
 
+/** Read-only data tables under the map (always visible; the body collapses). */
 export function DataSheet() {
   const s = useStyles();
   const open = useAppStore((st) => st.ui.dataSheetOpen);
@@ -300,19 +279,18 @@ export function DataSheet() {
   const toggle = useAppStore((st) => st.toggleDataSheet);
   return (
     <section className={s.root} data-testid="panel-datasheet" aria-label="Data sheet">
-      {open && (
-        <div className={s.body} role="tabpanel" data-testid="datasheet-body">
-          <Body tab={active} />
-        </div>
-      )}
       <div className={s.strip} role="tablist" aria-label="Data sheet tabs">
+        <span className={s.title}>
+          <Icon name="table" />
+          Data
+        </span>
         {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
             role="tab"
             aria-selected={open && t.id === active}
-            className={mergeClasses(s.tab, open && t.id === active && s.tabActive)}
+            className={mergeClasses(s.tab, 'env-state', open && t.id === active && s.tabActive)}
             data-testid={`ctl-datasheet-tab-${t.id}`}
             onClick={() => (open && t.id === active ? toggle() : openTab(t.id))}
           >
@@ -323,15 +301,20 @@ export function DataSheet() {
         <Tooltip content={open ? 'Collapse the data sheet' : 'Expand the data sheet'} relationship="label">
           <button
             type="button"
-            className={s.toggle}
+            className={mergeClasses('env-icon-btn env-state', s.toggle)}
             data-testid="ctl-datasheet-collapse"
             aria-expanded={open}
             onClick={toggle}
           >
-            {open ? <ChevronDown16Regular /> : <ChevronUp16Regular />}
+            <Icon name={open ? 'expand_more' : 'expand_less'} size={24} />
           </button>
         </Tooltip>
       </div>
+      {open && (
+        <div className={mergeClasses(s.body, 'env-scroll')} role="tabpanel" data-testid="datasheet-body">
+          <Body tab={active} />
+        </div>
+      )}
     </section>
   );
 }

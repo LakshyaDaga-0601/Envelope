@@ -20,8 +20,21 @@ export function useShortcuts() {
         e.preventDefault();
         return;
       }
+      // Escape closes the Layers / Indicators dropdowns even when a tooltip already used the key
+      // (Fluent marks it handled); with a dialog open, Escape belongs to the dialog.
+      if (e.key === 'Escape') {
+        const st = useAppStore.getState();
+        const ui = st.ui;
+        if (ui.reportOpen || ui.importOpen || ui.helpOpen || ui.assumptionsOpen || ui.datePickerOpen) return;
+        if (ui.inspectorOpen) st.toggleInspector();
+        if (ui.leftPanelOpen) st.toggleLeftPanel();
+        return;
+      }
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
-      if (e.key === 'ArrowLeft') {
+      if (e.key === '?') {
+        useAppStore.getState().setHelpOpen(true);
+        e.preventDefault();
+      } else if (e.key === 'ArrowLeft') {
         stepHour(-1);
         e.preventDefault();
       } else if (e.key === 'ArrowRight') {
@@ -36,6 +49,12 @@ export function useShortcuts() {
         e.preventDefault();
       } else if (e.key === 'm' || e.key === 'M') {
         useAppStore.getState().toggleShowScenario();
+        e.preventDefault();
+      } else if (e.key === 'i' || e.key === 'I') {
+        useAppStore.getState().toggleInspector();
+        e.preventDefault();
+      } else if (e.key === 'l' || e.key === 'L') {
+        useAppStore.getState().toggleLeftPanel();
         e.preventDefault();
       } else if (e.key === 'f' || e.key === 'F') {
         viewerCommands.fitToSite();

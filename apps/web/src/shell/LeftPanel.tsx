@@ -1,183 +1,214 @@
-import {
-  Checkbox,
-  Input,
-  Slider,
-  Tooltip,
-  makeStyles,
-  mergeClasses,
-  tokens,
-} from '@fluentui/react-components';
-import { Eye16Regular, EyeOff16Regular } from '@fluentui/react-icons';
+import { Slider, Tooltip, makeStyles, mergeClasses } from '@fluentui/react-components';
 import type { Mitigations } from '@envelope/models';
-import type { ImpactLayerId, SiteLayerId } from '../store/appStore';
+import type { ReactNode } from 'react';
 import { useAppStore } from '../store/appStore';
-import { shell } from '../theme/theme';
-import { PanelHeader } from './PanelHeader';
+import type { Measure } from './measures';
+import { ALL_MEASURES, IMPACT_LAYERS, MEASURES, SITE_LAYERS } from './measures';
+import { Icon, Section, Segmented } from './ui';
 
 const useStyles = makeStyles({
   root: {
-    width: '272px',
+    width: '312px',
     flexShrink: 0,
     display: 'flex',
     flexDirection: 'column',
-    backgroundColor: '#FFFFFF',
-    borderRight: `1px solid ${shell.border}`,
+    gap: '8px',
     overflowY: 'auto',
+    paddingBottom: '8px',
   },
-  group: { fontSize: '11px', fontWeight: 600, color: shell.textMuted, padding: '8px 10px 2px' },
+  chips: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' },
+  chip: { justifyContent: 'flex-start', width: '100%', paddingRight: '8px' },
+  swatch: { width: '18px', height: '18px', borderRadius: '4px', flexShrink: 0 },
+  key: { marginLeft: 'auto', fontSize: '11px', color: 'var(--on-surface-variant)' },
+  sub: { display: 'flex', alignItems: 'center', gap: '8px', marginTop: '12px', fontSize: '12px' },
+  subLabel: { color: 'var(--on-surface-variant)', minWidth: '52px' },
+  slider: { flexGrow: 1 },
+  pct: { width: '36px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
   row: {
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
-    minHeight: '26px',
-    paddingLeft: '6px',
-    paddingRight: '10px',
-    fontSize: '12px',
-    ':hover': { backgroundColor: '#F5F5F5' },
-  },
-  rowOff: { color: shell.textSubtle },
-  eye: {
-    width: '24px',
-    height: '22px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    border: 'none',
-    borderRadius: '2px',
-    backgroundColor: 'transparent',
-    color: '#3B3B3B',
+    gap: '12px',
+    minHeight: '48px',
+    padding: '0 12px 0 16px',
     cursor: 'pointer',
-    ':hover': { backgroundColor: '#E6E6E6' },
-    ':focus-visible': { outline: `2px solid ${tokens.colorBrandStroke1}` },
   },
-  eyeOff: { color: shell.textSubtle },
-  hint: { marginLeft: 'auto', color: shell.textSubtle, fontSize: '11px' },
-  sub: {
-    paddingLeft: '36px',
-    paddingRight: '10px',
-    paddingBottom: '4px',
+  rowIcon: { color: 'var(--on-surface-variant)' },
+  rowText: { flexGrow: 1, display: 'flex', flexDirection: 'column', minWidth: 0 },
+  rowLabel: { fontSize: '14px', lineHeight: '20px', color: 'var(--on-surface)' },
+  rowHint: { fontSize: '12px', lineHeight: '16px', color: 'var(--on-surface-variant)' },
+  groups: { display: 'flex', flexDirection: 'column', gap: '4px', padding: '0 8px' },
+  groupHead: {
     display: 'flex',
     alignItems: 'center',
-    gap: '6px',
-    fontSize: '11px',
-    color: shell.textMuted,
-  },
-  seg: {
-    fontFamily: 'inherit',
-    fontSize: '11px',
-    padding: '1px 8px',
-    border: `1px solid ${shell.border}`,
-    backgroundColor: '#FFFFFF',
+    gap: '8px',
+    width: '100%',
+    height: '40px',
+    padding: '0 8px',
+    border: 0,
+    background: 'transparent',
+    borderRadius: 'var(--radius-sm)',
+    color: 'var(--on-surface-variant)',
+    fontFamily: 'var(--font-plain)',
+    fontSize: '14px',
+    fontWeight: 500,
     cursor: 'pointer',
-    color: '#3B3B3B',
   },
-  segOn: {
-    backgroundColor: tokens.colorBrandBackground2,
-    borderTopColor: tokens.colorBrandStroke2,
-    borderBottomColor: tokens.colorBrandStroke2,
-    borderLeftColor: tokens.colorBrandStroke2,
-    borderRightColor: tokens.colorBrandStroke2,
-    color: tokens.colorBrandForeground1,
+  groupTitle: { flexGrow: 1, textAlign: 'left' },
+  cards: { display: 'flex', flexDirection: 'column', gap: '6px', paddingBottom: '8px' },
+  card: {
+    display: 'flex',
+    flexDirection: 'column',
+    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--surface-container-low)',
+    transitionProperty: 'background-color',
+    transitionDuration: 'var(--duration-medium)',
   },
-  mit: {
+  cardOn: { backgroundColor: 'color-mix(in srgb, var(--primary) 10%, var(--surface-container-low))' },
+  cardMain: { display: 'flex', alignItems: 'center', gap: '12px', padding: '10px 12px', cursor: 'pointer' },
+  cardIcon: {
+    width: '36px',
+    height: '36px',
+    borderRadius: 'var(--radius-sm)',
+    display: 'grid',
+    placeItems: 'center',
+    flexShrink: 0,
+    backgroundColor: 'var(--surface-container-highest)',
+    color: 'var(--on-surface-variant)',
+  },
+  cardIconOn: { backgroundColor: 'var(--primary-container)', color: 'var(--on-primary-container)' },
+  cardText: { flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' },
+  cardLabel: { fontSize: '13px', lineHeight: '18px', color: 'var(--on-surface)' },
+  cardEffect: { fontSize: '12px', lineHeight: '16px', color: 'var(--on-surface-variant)' },
+  flag: { marginLeft: '4px' },
+  param: {
     display: 'flex',
     alignItems: 'center',
-    minHeight: '26px',
-    paddingLeft: '4px',
-    paddingRight: '10px',
+    gap: '8px',
+    padding: '0 12px 10px 60px',
     fontSize: '12px',
+    color: 'var(--on-surface-variant)',
   },
-  effect: { marginLeft: 'auto', color: shell.textSubtle, fontSize: '11px', whiteSpace: 'nowrap' },
-  flag: { color: '#8A6100', fontSize: '10px', marginLeft: '4px' },
-  num: { width: '64px' },
+  field: { width: '64px', height: '32px', padding: '0 8px', textAlign: 'right' },
 });
 
-function Eye({
-  on,
-  label,
-  testId,
-  onClick,
-}: {
-  on: boolean;
-  label: string;
-  testId: string;
-  onClick: () => void;
-}) {
+function MeasureCard({ it, children }: { it: Measure; children?: ReactNode }) {
   const s = useStyles();
+  const on = useAppStore((st) => Boolean(st.mitigations[it.id]));
+  const setM = useAppStore((st) => st.setMitigation);
+  const inputId = `mit-${it.id}`;
   return (
-    <Tooltip
-      content={on ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-      relationship="label"
-    >
-      <button
-        type="button"
-        className={mergeClasses(s.eye, !on && s.eyeOff)}
-        aria-pressed={on}
-        data-testid={testId}
-        onClick={onClick}
-      >
-        {on ? <Eye16Regular /> : <EyeOff16Regular />}
-      </button>
-    </Tooltip>
+    <div className={mergeClasses(s.card, on && s.cardOn)}>
+      <label className={s.cardMain} htmlFor={inputId}>
+        <span className={mergeClasses(s.cardIcon, on && s.cardIconOn)}>
+          <Icon name={it.icon} filled={on} />
+        </span>
+        <span className={s.cardText}>
+          <span className={s.cardLabel}>{it.label}</span>
+          <span className={s.cardEffect}>
+            {it.effect}
+            {it.flag && <span className={mergeClasses('env-badge env-badge--warn', s.flag)}>{it.flag}</span>}
+          </span>
+        </span>
+        <input
+          id={inputId}
+          type="checkbox"
+          role="switch"
+          className="env-switch env-switch--sm"
+          checked={on}
+          data-testid={`ctl-mit-${it.id}`}
+          onChange={(e) => setM(it.id, e.target.checked)}
+        />
+      </label>
+      {on && children}
+    </div>
   );
 }
 
-const SITE_LAYERS: { id: SiteLayerId; label: string; hint: string }[] = [
-  { id: 'basemap', label: '3D basemap', hint: 'Google / OSM' },
-  { id: 'building', label: 'Building and plot', hint: 'By month' },
-  { id: 'shadows', label: 'Shadows', hint: 'Sun at hour' },
-];
+function NumberParam({
+  id,
+  min,
+  max,
+  before,
+  after,
+}: {
+  id: 'highWindStopMs' | 'lowCarbonConcretePct';
+  min: number;
+  max: number;
+  before: string;
+  after: string;
+}) {
+  const s = useStyles();
+  const value = useAppStore((st) => st.mitigations[id]);
+  const setM = useAppStore((st) => st.setMitigation);
+  return (
+    <div className={s.param}>
+      <span>{before}</span>
+      <input
+        className={mergeClasses('env-field', s.field)}
+        type="number"
+        aria-label={`${before} ${after}`}
+        value={String(value)}
+        data-testid={`ctl-mit-${id}`}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (Number.isFinite(v) && v >= min && v <= max) setM(id, v as Mitigations[typeof id]);
+        }}
+      />
+      <span>{after}</span>
+    </div>
+  );
+}
 
-const IMPACT_LAYERS: { id: ImpactLayerId; label: string; hint: string; key: string }[] = [
-  { id: 'dust', label: 'Dust (PM10)', hint: 'µg/m³', key: 'D' },
-  { id: 'ts', label: 'Surface temperature', hint: '°C', key: 'H' },
-  { id: 'utci', label: 'Worker heat stress (UTCI)', hint: '°C', key: 'U' },
-  { id: 'ghg', label: 'GHG on envelope', hint: 'kgCO2e/m²', key: 'G' },
-];
+function MeasureGroup({ group }: { group: (typeof MEASURES)[number] }) {
+  const s = useStyles();
+  const id = `mitigation-${group.group.toLowerCase()}`;
+  const stored = useAppStore((st) => st.ui.sections[id]);
+  const setOpen = useAppStore((st) => st.setSectionOpen);
+  const m = useAppStore((st) => st.mitigations);
+  const open = stored ?? group.group === 'Dust';
+  const count = group.items.filter((x) => m[x.id]).length;
+  return (
+    <div>
+      <button
+        type="button"
+        className={mergeClasses(s.groupHead, 'env-state')}
+        aria-expanded={open}
+        data-testid={`ctl-section-${id}`}
+        onClick={() => setOpen(id, !open)}
+      >
+        <Icon name={group.icon} />
+        <span className={s.groupTitle}>{group.group}</span>
+        <span className={mergeClasses('env-badge', count ? 'env-badge--good' : 'env-badge--neutral')}>
+          {count} on
+        </span>
+        <Icon name={open ? 'expand_less' : 'expand_more'} />
+      </button>
+      {open && (
+        <div className={mergeClasses(s.cards, 'env-enter')}>
+          {group.items.map((it) => (
+            <MeasureCard key={it.id} it={it}>
+              {it.id === 'highWindStop' && (
+                <NumberParam id="highWindStopMs" min={0.1} max={50} before="Stop above" after="m/s (U10)" />
+              )}
+              {it.id === 'lowCarbonConcrete' && (
+                <NumberParam
+                  id="lowCarbonConcretePct"
+                  min={0}
+                  max={60}
+                  before="Factor reduction"
+                  after="% (20–40 typical)"
+                />
+              )}
+            </MeasureCard>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
-type BoolKey = { [K in keyof Mitigations]: Mitigations[K] extends boolean ? K : never }[keyof Mitigations];
-
-const MEASURES: { group: string; items: { id: BoolKey; label: string; effect: string; flag?: string }[] }[] =
-  [
-    {
-      group: 'Dust',
-      items: [
-        {
-          id: 'sprinkling',
-          label: 'Water sprinkling of site and haul roads',
-          effect: '−50% activity, −55% haul',
-        },
-        { id: 'pavedRoads', label: 'Paved or WMM haul roads', effect: '−90% haul' },
-        { id: 'windBarriers', label: 'Wind barriers / barricading', effect: '−50% erosion, handling' },
-        { id: 'coverStockpiles', label: 'Cover stockpiles', effect: '−90% stockpile' },
-        { id: 'greenNetting', label: 'Green netting on scaffolding', effect: '−30% handling' },
-        { id: 'antiSmogGun', label: 'Anti-smog gun', effect: '−30% increment', flag: 'low evidence' },
-        { id: 'wheelWashing', label: 'Wheel washing at exit', effect: '−80% trackout' },
-        { id: 'highWindStop', label: 'Stop dusty work in high wind', effect: 'rule' },
-      ],
-    },
-    {
-      group: 'Heat',
-      items: [
-        { id: 'shadeNets', label: 'Shade nets over work areas', effect: 'beam × 0.5' },
-        { id: 'retainTrees', label: 'Retain trees along boundary', effect: 'shade, EF' },
-        { id: 'rescheduleWork', label: 'No heavy work 12:00–15:00', effect: 'exposure' },
-      ],
-    },
-    {
-      group: 'GHG',
-      items: [
-        { id: 'lowCarbonConcrete', label: 'Low-carbon concrete (GGBS / fly ash)', effect: 'factor −%' },
-        { id: 'recycledRebar', label: 'Recycled-content rebar', effect: '−40% rebar' },
-        { id: 'gridPower', label: 'Grid connection instead of DG', effect: 'Scope 1 → 2' },
-        { id: 'solarHybridDg', label: 'Solar-hybrid site power', effect: '−30% kWh' },
-        { id: 'localSourcing', label: 'Local sourcing', effect: '−50% distance' },
-        { id: 'wasteReduction', label: 'Waste reduction plan', effect: 'wastage × 0.5' },
-      ],
-    },
-  ];
-
-export function LeftPanel() {
+/** Layers sheet: impact layer chips, site layer switches and the mitigation measure cards. */
+export function LeftPanel({ className }: { className?: string }) {
   const s = useStyles();
   const layers = useAppStore((st) => st.layers);
   const toggleLayer = useAppStore((st) => st.toggleLayer);
@@ -188,138 +219,111 @@ export function LeftPanel() {
   const opacity = useAppStore((st) => st.layerOpacity);
   const setOpacity = useAppStore((st) => st.setLayerOpacity);
   const m = useAppStore((st) => st.mitigations);
-  const setM = useAppStore((st) => st.setMitigation);
+  const onCount = ALL_MEASURES.filter((x) => m[x.id]).length;
 
   return (
-    <aside className={s.root} data-testid="panel-left" aria-label="Layers and mitigation">
-      <PanelHeader>Layers</PanelHeader>
-      <div className={s.group}>Impact (one at a time)</div>
-      {IMPACT_LAYERS.map((l) => (
-        <div key={l.id}>
-          <div className={mergeClasses(s.row, impact !== l.id && s.rowOff)}>
-            <Eye
-              on={impact === l.id}
-              label={`${l.label} layer (${l.key})`}
-              testId={`ctl-layer-${l.id}`}
-              onClick={() => setImpact(impact === l.id ? null : l.id)}
+    <aside
+      className={mergeClasses(s.root, 'env-scroll', className)}
+      data-testid="panel-left"
+      aria-label="Layers and mitigation"
+    >
+      <Section id="impact" title="Impact layer" icon="layers" collapsible={false}>
+        <div className={s.chips}>
+          {IMPACT_LAYERS.map((l) => {
+            const on = impact === l.id;
+            return (
+              <Tooltip
+                key={l.id}
+                content={`${on ? 'Hide' : 'Show'} ${l.label.toLowerCase()} layer (${l.key})`}
+                relationship="label"
+                withArrow
+              >
+                <button
+                  type="button"
+                  className={mergeClasses('env-chip env-state', s.chip)}
+                  aria-pressed={on}
+                  data-testid={`ctl-layer-${l.id}`}
+                  onClick={() => setImpact(on ? null : l.id)}
+                >
+                  <span
+                    className={s.swatch}
+                    style={{ background: `linear-gradient(90deg, ${l.swatch.join(',')})` }}
+                  />
+                  {l.short}
+                  <span className={s.key}>{l.key}</span>
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+        {impact === 'dust' && (
+          <div className={s.sub}>
+            <span className={s.subLabel}>Metric</span>
+            <Segmented
+              label="Dust metric"
+              value={metric}
+              onChange={setMetric}
+              options={[
+                { value: 'hour', label: 'Selected hour', testId: 'ctl-dust-metric-hour' },
+                { value: 'day', label: '24 h mean', testId: 'ctl-dust-metric-day' },
+              ]}
             />
-            <span>{l.label}</span>
-            <span className={s.hint}>{l.hint}</span>
           </div>
-          {l.id === 'dust' && impact === 'dust' && (
-            <div className={s.sub}>
-              <span>Metric</span>
-              <button
-                type="button"
-                className={mergeClasses(s.seg, metric === 'hour' && s.segOn)}
-                aria-pressed={metric === 'hour'}
-                data-testid="ctl-dust-metric-hour"
-                onClick={() => setMetric('hour')}
-              >
-                Selected hour
-              </button>
-              <button
-                type="button"
-                className={mergeClasses(s.seg, metric === 'day' && s.segOn)}
-                aria-pressed={metric === 'day'}
-                data-testid="ctl-dust-metric-day"
-                onClick={() => setMetric('day')}
-              >
-                24 h mean
-              </button>
-            </div>
-          )}
-        </div>
-      ))}
-      {impact && impact !== 'ghg' && (
-        <div className={s.sub}>
-          <label htmlFor="opacity">Opacity</label>
-          <Slider
-            id="opacity"
-            size="small"
-            min={10}
-            max={100}
-            step={5}
-            value={Math.round(opacity * 100)}
-            data-testid="ctl-layer-opacity"
-            onChange={(_, d) => setOpacity(d.value / 100)}
-          />
-          <span>{Math.round(opacity * 100)}%</span>
-        </div>
-      )}
-      <div className={s.group}>Site</div>
-      {SITE_LAYERS.map((l) => (
-        <div key={l.id} className={mergeClasses(s.row, !layers[l.id] && s.rowOff)}>
-          <Eye
-            on={layers[l.id]}
-            label={l.label}
-            testId={`ctl-layer-${l.id}`}
-            onClick={() => toggleLayer(l.id)}
-          />
-          <span>{l.label}</span>
-          <span className={s.hint}>{l.hint}</span>
-        </div>
-      ))}
+        )}
+        {impact && impact !== 'ghg' && (
+          <div className={s.sub}>
+            <span className={s.subLabel}>Opacity</span>
+            <Slider
+              className={s.slider}
+              aria-label="Layer opacity"
+              size="small"
+              min={10}
+              max={100}
+              step={5}
+              value={Math.round(opacity * 100)}
+              data-testid="ctl-layer-opacity"
+              onChange={(_, d) => setOpacity(d.value / 100)}
+            />
+            <span className={s.pct}>{Math.round(opacity * 100)}%</span>
+          </div>
+        )}
+      </Section>
 
-      <PanelHeader>Mitigation</PanelHeader>
-      {MEASURES.map((g) => (
-        <div key={g.group}>
-          <div className={s.group}>{g.group}</div>
-          {g.items.map((it) => (
-            <div key={it.id}>
-              <div className={s.mit}>
-                <Checkbox
-                  size="medium"
-                  checked={Boolean(m[it.id])}
-                  onChange={(_, d) => setM(it.id, Boolean(d.checked))}
-                  label={
-                    <span>
-                      {it.label}
-                      {it.flag && <span className={s.flag}>({it.flag})</span>}
-                    </span>
-                  }
-                  data-testid={`ctl-mit-${it.id}`}
-                />
-                <span className={s.effect}>{it.effect}</span>
-              </div>
-              {it.id === 'highWindStop' && m.highWindStop && (
-                <div className={s.sub}>
-                  <span>Stop above</span>
-                  <Input
-                    className={s.num}
-                    size="small"
-                    type="number"
-                    value={String(m.highWindStopMs)}
-                    data-testid={'ctl-mit-highWindStopMs'}
-                    onChange={(_, d) => {
-                      const v = Number(d.value);
-                      if (Number.isFinite(v) && v > 0) setM('highWindStopMs', v);
-                    }}
-                  />
-                  <span>m/s (U10)</span>
-                </div>
-              )}
-              {it.id === 'lowCarbonConcrete' && m.lowCarbonConcrete && (
-                <div className={s.sub}>
-                  <span>Factor reduction</span>
-                  <Input
-                    className={s.num}
-                    size="small"
-                    type="number"
-                    value={String(m.lowCarbonConcretePct)}
-                    data-testid={'ctl-mit-lowCarbonConcretePct'}
-                    onChange={(_, d) => {
-                      const v = Number(d.value);
-                      if (Number.isFinite(v) && v >= 0 && v <= 60) setM('lowCarbonConcretePct', v);
-                    }}
-                  />
-                  <span>% (20–40 typical)</span>
-                </div>
-              )}
-            </div>
+      <Section id="site-layers" title="Site layers" icon="map" flush>
+        {SITE_LAYERS.map((l) => (
+          <label key={l.id} className={mergeClasses(s.row, 'env-state')} htmlFor={`layer-${l.id}`}>
+            <Icon name={l.icon} className={s.rowIcon} />
+            <span className={s.rowText}>
+              <span className={s.rowLabel}>{l.label}</span>
+              <span className={s.rowHint}>{l.hint}</span>
+            </span>
+            <input
+              id={`layer-${l.id}`}
+              type="checkbox"
+              role="switch"
+              className="env-switch env-switch--sm"
+              checked={layers[l.id]}
+              data-testid={`ctl-layer-${l.id}`}
+              onChange={() => toggleLayer(l.id)}
+            />
+          </label>
+        ))}
+      </Section>
+
+      <Section
+        id="mitigation"
+        title="Mitigation"
+        icon="shield"
+        meta={`${onCount} of ${ALL_MEASURES.length} on`}
+        flush
+        testId="section-mitigation"
+      >
+        <div className={s.groups}>
+          {MEASURES.map((g) => (
+            <MeasureGroup key={g.group} group={g} />
           ))}
         </div>
-      ))}
+      </Section>
     </aside>
   );
 }
