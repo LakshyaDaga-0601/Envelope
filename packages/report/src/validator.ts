@@ -9,8 +9,14 @@ const NUM_RE = /[−-]?\d[\d,]*(?:\.\d+)?/g;
 export const BANNED = [/\bcompliant\b/i, /\bguarantee[sd]?\b/i, /AI-generated/i, /\bas an AI\b/i];
 
 export function parseNumbers(text: string): number[] {
-  // Skip table/figure/section references such as "Table 3" or "Section 5".
-  const cleaned = text.replace(/\b(Table|Figure|Section|Annex|item)\s+\d+(\.\d+)?/gi, '');
+  // Skip table/figure/section references such as "Table 3" or "Section 5", and identifiers of
+  // standards and methods ("EN 15978", "AP-42 Section 13.2.4", "ICE v3"), which are names, not figures.
+  const cleaned = text
+    .replace(/\bAP-42(\s+Section)?\s+\d+(\.\d+)*/g, '')
+    .replace(/\b(EN|ISO|IEC|BS|IS)\s+\d+(?:[-:.]\d+)*/g, '')
+    .replace(/\bv\d+(\.\d+)*\b/g, '')
+    .replace(/\b[A-D][1-5]([–-][A-D]?[1-5])?\b/g, '') // EN 15978 life-cycle modules, e.g. A1–A5
+    .replace(/\b(Table|Figure|Section|Annex|item)\s+\d+(\.\d+)*/gi, '');
   return (cleaned.match(NUM_RE) ?? [])
     .map((s) => Number(s.replace(/,/g, '').replace('−', '-')))
     .filter((n) => Number.isFinite(n));

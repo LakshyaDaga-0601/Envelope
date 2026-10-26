@@ -1,4 +1,5 @@
 /** Report HTML with print CSS (A4), rendered to PDF by the server (Playwright). */
+import { LOGO_SVG } from './logo';
 import type { NarrativeSection, ReportPayload, Table } from './payload';
 
 const esc = (s: string) =>
@@ -28,7 +29,7 @@ export function renderReportHtml(
     executive: ['kpi'],
     project: ['logistics'],
     site: ['climate'],
-    dust: ['receptors'],
+    dust: ['receptors', 'dustSources'],
     ghg: ['ghg'],
     method: ['sources'],
     emp: ['emp'],
@@ -68,7 +69,8 @@ h1 { font-size: 22pt; font-weight: 600; margin: 0 0 6mm; }
 h2 { font-size: 13pt; font-weight: 600; margin: 8mm 0 3mm; border-bottom: 1px solid #d0d0d0; padding-bottom: 1.5mm; break-after: avoid; }
 p { margin: 0 0 2.5mm; text-align: justify; }
 .cover { height: 250mm; display: flex; flex-direction: column; justify-content: space-between; break-after: page; }
-.mark { font-size: 14pt; font-weight: 600; } .mark span { color: #237A45; }
+.mark { display: flex; align-items: center; gap: 3mm; font-size: 16pt; font-weight: 600; } .mark span { color: #237A45; }
+.mark svg { width: 20mm; height: auto; }
 .cover .meta td { padding: 1mm 4mm 1mm 0; font-size: 10pt; } .cover .meta td:first-child { color: #616161; }
 .sub { color: #616161; font-size: 11pt; margin-bottom: 10mm; }
 .disclaimer { font-size: 8.5pt; color: #616161; border-top: 1px solid #d0d0d0; padding-top: 3mm; }
@@ -82,7 +84,7 @@ figure { margin: 3mm 0 5mm; break-inside: avoid; } figcaption { font-size: 8.5pt
 .note { font-size: 8pt; color: #616161; margin-top: 1mm; }
 .doc td { font-size: 9pt; }
 </style></head><body>
-<div class="cover"><div><div class="mark"><span>Env</span>elope</div></div>
+<div class="cover"><div><div class="mark">${LOGO_SVG}<div><span>Env</span>elope</div></div></div>
 <div><h1>${esc(p.meta.title)}</h1><div class="sub">${esc(p.project.name)} · ${esc(p.project.site)}<br/>Construction-phase screening assessment: dust, heat and greenhouse gases</div>
 <table class="meta"><tr><td>Prepared for</td><td>${esc(p.meta.company)}</td></tr><tr><td>Prepared by</td><td>${esc(p.meta.preparedBy)}</td></tr><tr><td>Date</td><td>${esc(p.meta.date)}</td></tr><tr><td>Version</td><td>${esc(p.meta.version)}</td></tr></table></div>
 <div class="disclaimer">Screening-level (Tier 1–2) assessment. It is not a substitute for an Environmental Impact Assessment by a NABET-accredited consultant or an AERMOD-based dispersion study. All compliance statements are indicative.</div></div>

@@ -1,8 +1,9 @@
 import type { SiteData } from '@envelope/data';
-import type { Assumptions, Mitigations } from '@envelope/models';
+import type { Assumptions, BuildingSpec, Mitigations } from '@envelope/models';
 import { PARAMS, programmeTotal } from '@envelope/models';
 import type { ComplianceRow, ReportPayload, Table } from '@envelope/report';
-import type { Results } from '../store/appStore';
+import { TABLE_ORDER, tableRef as ref } from '@envelope/report';
+import type { BuildingSource, Results } from '../store/appStore';
 import { demoBuilding } from '../viewer/site';
 import { KPIS, delta, fmt } from './kpis';
 
@@ -55,11 +56,15 @@ export function buildPayload(opts: {
   title: string;
   company: string;
   preparedBy: string;
+  /** Defaults to the demo building (tests). */
+  building?: BuildingSpec;
+  buildingSource?: BuildingSource;
 }): ReportPayload {
   const { results, mitigations } = opts;
   const b = results.baseline;
   const m = results.mitigated;
-  const spec = demoBuilding;
+  const spec = opts.building ?? demoBuilding;
+  const source = opts.buildingSource ?? { kind: 'demo' };
   const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
   const enabled = (Object.keys(MIT_LABELS) as (keyof Mitigations)[]).filter((k) => mitigations[k] === true);
 
@@ -78,12 +83,18 @@ export function buildPayload(opts: {
   });
 
   const tables: Table[] = [];
+  const order: readonly string[] = TABLE_ORDER;
+  const months = programmeTotal(m.programme.effective);
+  const hours = (r: typeof b) => `${fmt(r.heat.riskHours, 0)} of ${fmt(r.heat.workingHours, 0)} h`;
   tables.push({
     id: 'kpi',
     title: 'Key indicators, baseline and mitigated',
     head: ['Indicator', 'Unit', 'Baseline', 'Mitigated', 'Δ', 'Δ%'],
     rows: headline.map((h) => [h.label, h.unit, h.baseline, h.mitigated, h.delta, h.deltaPct]),
-    note: `Selected day for daily and hourly indicators: ${m.selected.dateLabel}.`,
+    note:
+      `Selected day and hour for daily and hourly indicators: ${m.selected.dateLabel}, ${String(m.selected.hour).padStart(2, '0')}:00 IST. ` +
+      `Heat-stress hours count working hours (Monday to Saturday, 08:00–20:00) over the ${months}-month programme for an unshaded worker on bare soil: ${hours(b)} in the baseline, ${hours(m)} with mitigation. ` +
+      `The programme is taken to start in January; the reference-year weather repeats for months after the twelfth.`,
   });
   tables.push({
     id: 'logistics',
@@ -108,11 +119,43 @@ export function buildPayload(opts: {
       fmt(f.tripsPerDay, 1),
       fmt(f.vktPerDay, 2),
     ]),
-    note: `Programme ${programmeTotal(m.programme.effective)} months (${m.programme.source === 'auto' ? 'derived from the building' : 'user-set'}); haul route ${fmt(m.haulRouteM, 0)} m from gate to building.`,
+    note:
+      `Programme ${programmeTotal(m.programme.effective)} months (${m.programme.source === 'auto' ? 'derived from the building' : 'user-set'}); haul route ${fmt(m.haulRouteM, 0)} m from gate to building. ` +
+      (spec.quantities
+        ? `Concrete volume from the imported model's base quantities (${spec.quantities.source}); other materials from per-m² intensities.`
+        : 'Material quantities from per-m² intensities of gross floor area (Annex A).'),
   });
   const w = opts.siteData?.weather?.values;
   const mean = (xs: number[] | undefined) =>
     xs && xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : Number.NaN;
+  const median = (xs: number[] | undefined) => {
+    if (!xs || !xs.length) return Number.NaN;
+    const s = [...xs].sort((x, y) => x - y);
+    const k = s.length >> 1;
+    return s.length % 2 ? s[k]! : (s[k - 1]! + s[k]!) / 2;
+  };
+  // CAMS desert-dust events skew the mean, so the report also gives the median and the peak month.
+  const aq = opts.siteData?.airQuality?.values;
+  const aqTime = opts.siteData?.airQuality?.time;
+  const peakMonth = (() => {
+    if (!aq?.pm10?.length || !aqTime?.length) return null;
+    const sums = new Array<number>(12).fill(0);
+    const counts = new Array<number>(12).fill(0);
+    aqTime.forEach((ts, i) => {
+      const mo = Number(ts.slice(5, 7)) - 1;
+      const v = aq.pm10[i];
+      if (mo >= 0 && mo < 12 && v !== undefined && Number.isFinite(v)) {
+        sums[mo]! += v;
+        counts[mo]!++;
+      }
+    });
+    let best = -1;
+    for (let k = 0; k < 12; k++)
+      if (counts[k]! && (best < 0 || sums[k]! / counts[k]! > sums[best]! / counts[best]!)) best = k;
+    if (best < 0) return null;
+    const label = new Date(Date.UTC(2000, best, 1)).toLocaleDateString('en-IN', { month: 'long' });
+    return { mean: sums[best]! / counts[best]!, label };
+  })();
   const climate = [
     { label: 'Mean air temperature', value: `${fmt(mean(w?.temperature_2m), 1)} °C` },
     {
@@ -125,6 +168,11 @@ export function buildPayload(opts: {
       value: `${fmt(w ? w.precipitation.reduce((s, v) => s + v, 0) : Number.NaN, 0)} mm`,
     },
     { label: 'Mean background PM10 (CAMS)', value: `${fmt(b.dust.background.periodMeanPm10, 0)} µg/m³` },
+    { label: 'Median background PM10 (CAMS)', value: `${fmt(median(aq?.pm10), 0)} µg/m³` },
+    {
+      label: 'Highest monthly mean background PM10 (CAMS)',
+      value: peakMonth ? `${fmt(peakMonth.mean, 0)} µg/m³ (${peakMonth.label})` : '–',
+    },
     { label: 'Calm hours in the programme', value: `${fmt(b.dust.calmHours, 0)} h` },
     { label: 'Dust susceptibility index (heuristic)', value: `${fmt(b.dust.dsi.value, 0)} of 100` },
   ];
@@ -155,10 +203,52 @@ export function buildPayload(opts: {
       `${fmt(r.period.maxPm10Inc24h, 1)} µg/m³`,
       fmt(r.period.exceedDaysSiteCaused, 0),
     ]),
-    note: 'NAAQS 2009 PM10 24 h limit 100 µg/m³; WHO 2021 guideline 45 µg/m³. Comparison is indicative.',
+    note: 'NAAQS 2009 PM10 24 h limit 100 µg/m³; WHO 2021 guideline 45 µg/m³. Comparison is indicative. A steady-state plume gives no increment at a receptor that is upwind of the site in every hour of the day.',
+  });
+  const sources = [
+    ['activity', 'General construction activity (WRAP)'],
+    ['erosion', 'Wind erosion of exposed soil and stockpiles'],
+    ['handling', 'Material handling (AP-42 13.2.4)'],
+    ['haul', 'Haul traffic on site (AP-42 13.2.2)'],
+    ['trackout', 'Trackout onto public roads'],
+  ] as const;
+  const share = (r: typeof b, k: (typeof sources)[number][0]) =>
+    r.dust.totalPm10T > 0 ? `${fmt((100 * r.dust.bySourceT[k]) / r.dust.totalPm10T, 0)}%` : '–';
+  tables.push({
+    id: 'dustSources',
+    title: 'PM10 emitted over the programme by source (t)',
+    head: ['Source', 'Baseline', 'Share', 'Mitigated', 'Share'],
+    rows: [
+      ...sources.map(([k, label]) => [
+        label,
+        fmt(b.dust.bySourceT[k], 2),
+        share(b, k),
+        fmt(m.dust.bySourceT[k], 2),
+        share(m, k),
+      ]),
+      ['Total', fmt(b.dust.totalPm10T, 2), '100%', fmt(m.dust.totalPm10T, 2), '100%'],
+    ],
+    note: `Wind erosion follows AP-42 Section 13.2.5: one event per daily disturbance of the site, on days when the fastest mile of wind lifts the friction velocity above the threshold (${fmt(b.dust.erosionEvents, 0)} days in the programme in the baseline).`,
   });
   const g = (r: typeof b) => r.ghg;
   const t = (v: number) => fmt(v / 1000, 0);
+  // Diesel CO2 split by litres, so the rows add up to the A5 diesel total.
+  const diesel = (r: typeof b, use: 'plant' | 'dg' | 'haul') =>
+    r.ghg.a5DieselLitres > 0 ? (r.ghg.a5Diesel * r.ghg.a5DieselLitresBy[use]) / r.ghg.a5DieselLitres : 0;
+  const ghgMeasures = (
+    [
+      'lowCarbonConcrete',
+      'recycledRebar',
+      'gridPower',
+      'solarHybridDg',
+      'localSourcing',
+      'wasteReduction',
+    ] as const
+  ).filter((k) => mitigations[k]);
+  const power = (r: typeof b, grid: boolean) =>
+    grid
+      ? `grid connection, ${fmt(r.ghg.a5GridKwh, 0)} kWh in Scope 2`
+      : `DG sets, ${fmt(r.ghg.a5DieselLitresBy.dg, 0)} L of diesel in Scope 1, so Scope 2 is 0`;
   tables.push({
     id: 'ghg',
     title: 'Construction-stage greenhouse-gas emissions (tCO2e)',
@@ -172,7 +262,9 @@ export function buildPayload(opts: {
         t(g(m).a1a3.masonry + g(m).a1a3.glass + g(m).a1a3.aluminium),
       ],
       ['A4 transport to site', t(g(b).a4), t(g(m).a4)],
-      ['A5 site diesel', t(g(b).a5Diesel), t(g(m).a5Diesel)],
+      ['A5 diesel, construction plant', t(diesel(b, 'plant')), t(diesel(m, 'plant'))],
+      ['A5 diesel, DG sets for site power', t(diesel(b, 'dg')), t(diesel(m, 'dg'))],
+      ['A5 diesel, haul vehicles on site', t(diesel(b, 'haul')), t(diesel(m, 'haul'))],
       ['A5 grid electricity', t(g(b).a5Electricity), t(g(m).a5Electricity)],
       ['A5 waste', t(g(b).waste), t(g(m).waste)],
       ['Total', t(g(b).total), t(g(m).total)],
@@ -182,6 +274,12 @@ export function buildPayload(opts: {
         `${t(g(m).scope1)} / ${t(g(m).scope2)} / ${t(g(m).scope3)}`,
       ],
     ],
+    note:
+      `Site electricity is ${fmt(g(b).siteKwh, 0)} kWh over the programme. Baseline power: ${power(b, false)}. Mitigated power: ${power(m, mitigations.gridPower)}. ` +
+      `Diesel: ${fmt(g(b).a5DieselLitres, 0)} L in the baseline (plant ${fmt(g(b).a5DieselLitresBy.plant, 0)} L, DG sets ${fmt(g(b).a5DieselLitresBy.dg, 0)} L, site vehicles ${fmt(g(b).a5DieselLitresBy.haul, 0)} L); off-site delivery fuel is in A4.` +
+      (ghgMeasures.length
+        ? ''
+        : ' No greenhouse-gas measures are enabled in the mitigated scenario, so both columns are equal.'),
   });
   const prov = opts.siteData ? Object.values(opts.siteData.provenance) : [];
   tables.push({
@@ -195,7 +293,15 @@ export function buildPayload(opts: {
         p.fetchedAt ? p.fetchedAt.slice(0, 16).replace('T', ' ') : '–',
         p.attribution,
       ]),
-      ['Building geometry', 'Project file', '–', 'fixtures/demo/building.json'],
+      source.kind === 'demo'
+        ? ['Building geometry', 'Project file', '–', 'fixtures/demo/building.json']
+        : [
+            'Building geometry',
+            source.kind === 'ifc' ? 'Imported IFC model' : 'Imported mesh, dimensions entered',
+            '–',
+            source.fileName ?? 'uploaded file',
+          ],
+      ...(spec.quantities ? [['Concrete volume', 'Imported quantity', '–', spec.quantities.source]] : []),
       ['Grid emission factor', 'Constant', '–', 'CEA CO2 Baseline Database v21.0, FY 2024-25'],
     ],
   });
@@ -224,25 +330,25 @@ export function buildPayload(opts: {
       regulation: 'NAAQS 2009 (CPCB), PM10 24 h, 100 µg/m³',
       requirement: 'Ambient PM10 at receptors within the limit',
       status: `Background alone exceeds the limit on many days; site-caused exceedance days at the worst point: ${fmt(worstExceed, 0)} (mitigated)`,
-      evidence: 'Table 4',
+      evidence: ref('receptors'),
     },
     {
       regulation: 'MoEFCC / CPCB dust mitigation measures for construction',
       requirement: 'Barricading, covered stockpiles, sprinkling, wheel washing, green netting',
       status: `${dustCount} of ${dustMeasures.length} listed measures in the mitigated scenario`,
-      evidence: 'Table 7',
+      evidence: ref('emp'),
     },
     {
       regulation: 'EIA Notification 2006, item 8(a)',
       requirement: 'Prior environmental clearance for built-up area at or above 20,000 m² [verify]',
       status: `Built-up area ${fmt(builtUp, 0)} m² including basement: indicatively below the threshold`,
-      evidence: 'Table 2',
+      evidence: ref('logistics'),
     },
     {
       regulation: 'BRSR (SEBI), Scope 1 and 2 disclosure',
       requirement: 'Report Scope 1 and Scope 2 emissions',
       status: `Scope 1 ${t(g(m).scope1)} tCO2e and Scope 2 ${t(g(m).scope2)} tCO2e for the construction programme`,
-      evidence: 'Table 5',
+      evidence: ref('ghg'),
     },
     {
       regulation: 'ECSBC 2024',
@@ -295,7 +401,6 @@ export function buildPayload(opts: {
     headline,
     mitigations: enabled.map((k) => MIT_LABELS[k]!),
     climate,
-    tables,
     compliance,
     provenance: prov.map((p) => ({
       source: p.source,
@@ -303,11 +408,15 @@ export function buildPayload(opts: {
       fetchedAt: p.fetchedAt ?? '–',
       attribution: p.attribution,
     })),
+    // Tables are numbered by array position, so the array follows the order they appear in the report.
+    tables: [...tables].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id)),
     assumptionsUnverified: PARAMS.filter((p) => p.status === 'verify').length,
     limitations: [
       'This is a screening-level (Tier 1–2) assessment. It is not a substitute for an Environmental Impact Assessment by a NABET-accredited consultant or an AERMOD-based dispersion study.',
-      'Dispersion uses a steady-state Gaussian plume over flat terrain without building downwash; background PM10 is from the CAMS global model at about 45 km resolution and has not been validated against local stations.',
-      'Heat results use a steady-state surface energy balance and a simplified mean radiant temperature; they indicate relative change rather than measured values.',
+      'Dispersion uses a steady-state Gaussian plume over flat terrain without building downwash. Boundary receptors are 10 m outside the plot, closer than the 100 m from which the Briggs dispersion curves were fitted, so near-field concentrations are indicative.',
+      'Background PM10 is from the CAMS global model at about 45 km resolution and has not been validated against local stations. CAMS gives very high hourly values during desert-dust events, which raise the mean well above the median (Table 3); check against CPCB station data before submission.',
+      'Wind erosion follows AP-42 Section 13.2.5 with the threshold friction velocity of overburden from its field measurements; a sieve test of the site soil should replace it. The fastest mile of wind is estimated from hourly reanalysis wind with a gust factor, and each event is released in a single hour, whereas AP-42 notes that its events are intermittent rather than steady emissions.',
+      'Heat results use a steady-state surface energy balance and a simplified mean radiant temperature; they indicate relative change rather than measured values. The evaporative fraction of bare soil is fixed and does not yet follow soil moisture, so surface temperatures on wet days are overestimated. UTCI uses the 10 m reanalysis wind without a reduction for sheltering on site, which can understate heat stress at sheltered work spots.',
       'Default parameters marked unverified in Annex A should be confirmed against project data before submission.',
     ],
   };

@@ -14,6 +14,27 @@ export interface Table {
   note?: string;
 }
 
+/**
+ * Table ids in the order they appear in the report. Tables are numbered by this order, so
+ * prose refers to them through `tableRef`, never a hard-coded number.
+ */
+export const TABLE_ORDER = [
+  'kpi',
+  'logistics',
+  'climate',
+  'sources',
+  'receptors',
+  'dustSources',
+  'ghg',
+  'emp',
+  'compliance',
+  'assumptions',
+] as const;
+
+export function tableRef(id: (typeof TABLE_ORDER)[number]): string {
+  return `Table ${TABLE_ORDER.indexOf(id) + 1}`;
+}
+
 export interface ComplianceRow {
   regulation: string;
   requirement: string;

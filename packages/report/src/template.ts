@@ -1,5 +1,6 @@
 /** Deterministic narrative writer: used when no LLM is reachable, so export always works. */
 import type { NarrativeSection, ReportPayload } from './payload';
+import { tableRef } from './payload';
 
 const h = (p: ReportPayload, label: string) => p.headline.find((x) => x.label.startsWith(label));
 
@@ -10,7 +11,10 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
   const ts = h(p, 'Site surface temperature');
   const risk = h(p, 'Working hours at heat-stress risk');
   const ghg = h(p, 'Construction emissions');
-  const per = h(p, 'Embodied intensity');
+  const per = h(p, 'A1–A5 intensity');
+  const s1 = h(p, 'Scope 1');
+  const s2 = h(p, 'Scope 2');
+  const erosionShare = p.tables.find((t) => t.id === 'dustSources')?.rows[1]?.[2];
   const mits = p.mitigations.length ? p.mitigations.join('; ') : 'no mitigation measures';
   return [
     {
@@ -24,7 +28,7 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
         ghg && per
           ? `Construction-stage greenhouse-gas emissions (modules A1–A5) are estimated at ${ghg.baseline} ${ghg.unit} in the baseline and ${ghg.mitigated} ${ghg.unit} with mitigation, an intensity of ${per.mitigated} ${per.unit} of gross floor area.`
           : '',
-        'Key indicators are summarised in Table 1. All comparisons with regulatory limits are indicative.',
+        `Key indicators are summarised in ${tableRef('kpi')}. All comparisons with regulatory limits are indicative.`,
       ].filter(Boolean),
     },
     {
@@ -32,14 +36,14 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
       title: 'Project description',
       paragraphs: [
         `The project is a ${p.project.floors}-storey ${p.project.use} building with a ${p.project.structure} structure, a footprint of ${p.project.footprint} and a gross floor area of ${p.project.gfa}. The construction programme is ${p.project.programme} (${p.project.programmeSource}).`,
-        'Material quantities and the vehicle movements derived from them are given in Table 2. Vehicle trips are calculated from quantities and vehicle capacities, not entered directly.',
+        `Material quantities and the vehicle movements derived from them are given in ${tableRef('logistics')}. Vehicle trips are calculated from quantities and vehicle capacities, not entered directly.`,
       ],
     },
     {
       id: 'site',
       title: 'Site and baseline environment',
       paragraphs: [
-        `The site lies at ${p.project.coordinates}. Hourly weather for the reference year was taken from the ERA5 reanalysis and background air quality from the CAMS global model, as summarised in Table 3.`,
+        `The site lies at ${p.project.coordinates}. Hourly weather for the reference year was taken from the ERA5 reanalysis and background air quality from the CAMS global model, as summarised in ${tableRef('climate')}.`,
         ...p.climate.slice(0, 1).map((c) => `The ${c.label.toLowerCase()} is ${c.value}.`),
       ],
     },
@@ -47,9 +51,9 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
       id: 'method',
       title: 'Methodology and data sources',
       paragraphs: [
-        'Dust emissions follow the WRAP Fugitive Dust Handbook for general construction activity, AP-42 Section 13.2.4 for material handling, AP-42 Section 13.2.2 for haul traffic on unpaved roads, and a physically based wind-erosion scheme (Fécan, White, Marticorena and Bergametti). Dispersion uses a steady-state Gaussian plume with Pasquill–Turner stability classes and Briggs urban dispersion coefficients.',
+        'Dust emissions follow the WRAP Fugitive Dust Handbook for general construction activity, AP-42 Section 13.2.4 for material handling, AP-42 Section 13.2.2 for haul traffic on unpaved roads, and AP-42 Section 13.2.5 for wind erosion of exposed soil and stockpiles. Dispersion uses a steady-state Gaussian plume with Pasquill–Turner stability classes and Briggs urban dispersion coefficients.',
         'Heat is assessed with a steady-state surface energy balance per grid cell, a simplified mean radiant temperature for a standing worker and the Universal Thermal Climate Index. Greenhouse-gas emissions cover modules A1–A5 of EN 15978 using ICE v3 emission factors and the CEA grid emission factor.',
-        `Data sources and their fetch times are listed in Table 6. ${p.assumptionsUnverified} default parameters are marked as unverified in the assumptions register and should be confirmed before submission.`,
+        `Data sources and their fetch times are listed in ${tableRef('sources')}. ${p.assumptionsUnverified} default parameters are marked as unverified in the assumptions register and should be confirmed before submission.`,
       ],
     },
     {
@@ -57,8 +61,11 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
       title: 'Dust impact assessment',
       paragraphs: [
         pm
-          ? `Total PM10 emitted over the programme is ${pm.baseline} ${pm.unit} in the baseline and ${pm.mitigated} ${pm.unit} with mitigation. Concentrations at the site boundary and at sensitive receptors are given in Table 4.`
+          ? `Total PM10 emitted over the programme is ${pm.baseline} ${pm.unit} in the baseline and ${pm.mitigated} ${pm.unit} with mitigation. Concentrations at the site boundary and at sensitive receptors are given in ${tableRef('receptors')}.`
           : 'Dust results are not available.',
+        pm && erosionShare
+          ? `${tableRef('dustSources')} breaks the emissions down by source. Wind erosion accounts for ${erosionShare} of the baseline total; general construction activity is the main source on ordinary days and sets the 98th-percentile statistic.`
+          : '',
         exceed
           ? `The number of days on which site emissions are estimated to raise the 24-hour PM10 concentration above the NAAQS limit, on days when the background alone is below it, is ${exceed.baseline} in the baseline and ${exceed.mitigated} with mitigation at the most affected point.`
           : '',
@@ -72,7 +79,7 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
           ? `At the selected hour, the mean surface temperature of the cleared site is ${ts.baseline} ${ts.unit} in the baseline and ${ts.mitigated} ${ts.unit} with mitigation.`
           : 'Heat results are not available.',
         risk
-          ? `Working hours with a UTCI above the strong heat-stress threshold total ${risk.baseline} ${risk.unit} in the baseline and ${risk.mitigated} ${risk.unit} with mitigation.`
+          ? `Working hours with a UTCI above the strong heat-stress threshold total ${risk.baseline} ${risk.unit} in the baseline and ${risk.mitigated} ${risk.unit} with mitigation, counted over the whole programme for an unshaded worker; the note to ${tableRef('kpi')} gives the total working hours and the selected hour.`
           : '',
       ].filter(Boolean),
     },
@@ -81,7 +88,10 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
       title: 'Greenhouse-gas assessment',
       paragraphs: [
         ghg
-          ? `Construction-stage emissions total ${ghg.baseline} ${ghg.unit} in the baseline and ${ghg.mitigated} ${ghg.unit} with mitigation. The breakdown by module and scope is given in Table 5.`
+          ? `Construction-stage emissions total ${ghg.baseline} ${ghg.unit} in the baseline and ${ghg.mitigated} ${ghg.unit} with mitigation. The breakdown by module and scope is given in ${tableRef('ghg')}.`
+          : '',
+        s1 && s2
+          ? `Scope 1 site diesel is ${s1.baseline} ${s1.unit} in the baseline and covers construction plant, site vehicles and the DG sets that supply site power. Scope 2 grid electricity is ${s2.baseline} ${s2.unit} in the baseline because no grid connection is assumed; the note to ${tableRef('ghg')} gives the litres and kWh behind these figures.`
           : '',
       ].filter(Boolean),
     },
@@ -89,14 +99,14 @@ export function templateNarrative(p: ReportPayload): NarrativeSection[] {
       id: 'emp',
       title: 'Mitigation measures and Environmental Management Plan',
       paragraphs: [
-        `The mitigated scenario includes: ${mits}. Responsibilities and monitoring for each measure are set out in Table 7.`,
+        `The mitigated scenario includes: ${mits}. Responsibilities and monitoring for each measure are set out in ${tableRef('emp')}.`,
       ],
     },
     {
       id: 'compliance',
       title: 'Indicative compliance matrix',
       paragraphs: [
-        'Table 8 compares the project with the applicable requirements. The comparison is indicative and does not constitute a determination by a regulator.',
+        `${tableRef('compliance')} compares the project with the applicable requirements. The comparison is indicative and does not constitute a determination by a regulator.`,
       ],
     },
     {

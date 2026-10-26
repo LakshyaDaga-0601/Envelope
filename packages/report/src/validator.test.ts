@@ -21,6 +21,12 @@ describe('report number validator', () => {
     expect(parseNumbers('Emissions of 1,23,456.5 t fell by −35% (see Table 3).')).toEqual([123456.5, -35]);
   });
 
+  it('ignores identifiers of standards and methods', () => {
+    expect(
+      parseNumbers('Modules A1–A5 of EN 15978, AP-42 Section 13.2.4, IS 875 and ICE v3.0 give 302 kg.'),
+    ).toEqual([302]);
+  });
+
   it('keeps sentences whose numbers are in the payload (±0.5%)', () => {
     const r = validateNarrative(
       [{ id: 'x', title: 'X', paragraphs: ['PM10 emissions fall from 7.27 t to 4.76 t.'] }],

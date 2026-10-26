@@ -90,7 +90,7 @@ export const KPIS: KpiRow[] = [
   {
     id: 'ghgPerM2',
     group: 'GHG',
-    label: 'Embodied intensity',
+    label: 'A1–A5 intensity per m² GFA',
     unit: 'kgCO2e/m²',
     digits: 0,
     value: (r) => r.ghg.perM2Gfa,
@@ -98,7 +98,7 @@ export const KPIS: KpiRow[] = [
   {
     id: 'scope1',
     group: 'GHG',
-    label: 'Scope 1, site diesel',
+    label: 'Scope 1, site diesel (plant, DG sets, site vehicles)',
     unit: 'tCO2e',
     digits: 0,
     value: (r) => r.ghg.scope1 / 1000,
@@ -131,6 +131,8 @@ export function fmt(v: number, digits: number): string {
 
 export function delta(b: number, m: number, digits: number): { abs: string; pct: string } {
   if (!Number.isFinite(b) || !Number.isFinite(m)) return { abs: '–', pct: '–' };
+  // Both values show as zero at this precision: a percentage of a rounding residue is meaningless.
+  if (Number(b.toFixed(digits)) === 0 && Number(m.toFixed(digits)) === 0) return { abs: '0', pct: '–' };
   const d = m - b;
   const sign = Number(d.toFixed(digits)) === 0 ? '' : d < 0 ? '−' : '+';
   const pct = b !== 0 ? (d / Math.abs(b)) * 100 : 0;
