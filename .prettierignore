@@ -2,3 +2,4 @@ pnpm-lock.yaml
 fixtures/
 docs/
 *.md
+.vercel/

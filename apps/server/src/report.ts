@@ -1,16 +1,20 @@
 import type { NarrativeSection, ReportImages, ReportPayload } from '@envelope/report';
 import { SECTION_IDS, renderReportHtml, templateNarrative, validateNarrative } from '@envelope/report';
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { chromium } from 'playwright';
+import { launchBrowser } from './browser';
 import { env } from './env';
 
-const REPORT_DIR = resolve(env.cacheDir, 'reports');
+/**
+ * Time budget for the narrative (ms). The Vercel function allows 120 s (scripts/build-vercel.mjs);
+ * PDF rendering and a Chromium cold start need about 20 s of that.
+ */
+const NARRATIVE_BUDGET_MS = 80_000;
+const PROVIDER_CAP_MS = { gemini: 45_000, groq: 25_000 };
+/** A validator retry is attempted only with at least this much budget left. */
+const RETRY_MIN_MS = 30_000;
 
 const SYSTEM_PROMPT = `You are a senior Indian environmental consultant writing a construction-phase environmental assessment for submission to a regulator.
 Write formal, concise prose in the third person. Use ONLY numbers that appear in the JSON payload, exactly as written there, with their units. Do not compute new numbers, totals, differences or percentages.
-Refer to tables by number (Table 1 key indicators, Table 2 logistics, Table 3 climate, Table 4 receptors, Table 5 GHG, Table 6 data sources, Table 7 EMP, Table 8 compliance).
+Refer to tables by number: payload.tables[0] is Table 1, payload.tables[1] is Table 2, and so on. Read each table's note; it defines the period and assumptions behind its figures.
 Say "indicative" for any comparison with limits. Never say "compliant" or "guaranteed". No marketing language. Do not mention AI or language models.
 Return JSON {"sections":[{"id","title","paragraphs":[...]}]} with these sections in order: ${SECTION_IDS.map((s) => `${s.id} (${s.title})`).join(', ')}. Two or three short paragraphs per section.`;
 
@@ -33,10 +37,6 @@ const SECTIONS_SCHEMA = {
   required: ['sections'],
 };
 
-async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-}
-
 function parseSections(text: string): NarrativeSection[] {
   const json = JSON.parse(text.replace(/^```json\s*|```$/g, '')) as { sections?: NarrativeSection[] };
   const secs = (json.sections ?? []).filter(
@@ -46,11 +46,12 @@ function parseSections(text: string): NarrativeSection[] {
   return secs.map((s) => ({ id: s.id, title: s.title ?? s.id, paragraphs: s.paragraphs.map(String) }));
 }
 
-async function geminiCall(model: string, userText: string): Promise<NarrativeSection[]> {
+async function geminiCall(model: string, userText: string, signal: AbortSignal): Promise<NarrativeSection[]> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.geminiApiKey ?? '' },
+    signal,
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
       contents: [{ role: 'user', parts: [{ text: userText }] }],
@@ -58,6 +59,9 @@ async function geminiCall(model: string, userText: string): Promise<NarrativeSec
         temperature: 0.25,
         responseMimeType: 'application/json',
         responseSchema: SECTIONS_SCHEMA,
+        // Gemini 3 thinks at length by default: a report took 154 s, with low thinking 27 s
+        // (measured 2026-10-26, gemini-3.5-flash, 19 KB payload). The prose needs no deep reasoning.
+        ...(/^gemini-3/.test(model) ? { thinkingConfig: { thinkingLevel: 'low' } } : {}),
       },
     }),
   });
@@ -67,7 +71,7 @@ async function geminiCall(model: string, userText: string): Promise<NarrativeSec
 }
 
 /** Model from env first, then a stable fallback model. */
-async function gemini(userText: string): Promise<NarrativeSection[]> {
+async function gemini(userText: string, signal: AbortSignal): Promise<NarrativeSection[]> {
   // Models available to the key on 2026-10-07; 2.5 Flash is closed to new keys (404).
   const models = [
     ...new Set([
@@ -80,18 +84,20 @@ async function gemini(userText: string): Promise<NarrativeSection[]> {
   let last: unknown = new Error('no model');
   for (const m of models) {
     try {
-      return await geminiCall(m, userText);
+      return await geminiCall(m, userText, signal);
     } catch (err) {
       last = err;
       console.warn('[report]', (err as Error).message);
+      if (signal.aborted) break;
     }
   }
   throw last;
 }
 
-async function groq(userText: string): Promise<NarrativeSection[]> {
+async function groq(userText: string, signal: AbortSignal): Promise<NarrativeSection[]> {
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.groqApiKey ?? ''}` },
     body: JSON.stringify({
       model: env.groqModel ?? 'openai/gpt-oss-120b',
@@ -108,20 +114,26 @@ async function groq(userText: string): Promise<NarrativeSection[]> {
   return parseSections(body.choices?.[0]?.message?.content ?? '');
 }
 
-/** Gemini → Groq; null when no LLM is reachable (CLAUDE.md §3). */
-async function llm(userText: string): Promise<{ sections: NarrativeSection[]; source: string } | null> {
-  if (env.geminiApiKey) {
+/**
+ * Gemini → Groq within the deadline; null when no LLM is reachable (CLAUDE.md §3). Each call gets
+ * an AbortSignal, so a timed-out request is cancelled rather than left running.
+ */
+async function llm(
+  userText: string,
+  deadline: number,
+): Promise<{ sections: NarrativeSection[]; source: string } | null> {
+  const providers = [
+    { name: 'Gemini', key: env.geminiApiKey, cap: PROVIDER_CAP_MS.gemini, call: gemini },
+    { name: 'Groq', key: env.groqApiKey, cap: PROVIDER_CAP_MS.groq, call: groq },
+  ];
+  for (const p of providers) {
+    const left = deadline - Date.now();
+    if (!p.key || left < 5_000) continue;
     try {
-      return { sections: await withTimeout(gemini(userText), 90_000), source: 'Gemini' };
+      const signal = AbortSignal.timeout(Math.min(p.cap, left));
+      return { sections: await p.call(userText, signal), source: p.name };
     } catch (err) {
-      console.warn('[report] Gemini failed:', (err as Error).message);
-    }
-  }
-  if (env.groqApiKey) {
-    try {
-      return { sections: await withTimeout(groq(userText), 40_000), source: 'Groq' };
-    } catch (err) {
-      console.warn('[report] Groq failed:', (err as Error).message);
+      console.warn(`[report] ${p.name} failed:`, (err as Error).message);
     }
   }
   return null;
@@ -132,7 +144,8 @@ async function llm(userText: string): Promise<{ sections: NarrativeSection[]; so
  * with the error list; anything still failing is dropped and logged. No LLM → template writer.
  */
 async function narrative(payload: ReportPayload) {
-  const first = await llm(JSON.stringify(payload));
+  const deadline = Date.now() + NARRATIVE_BUDGET_MS;
+  const first = await llm(JSON.stringify(payload), deadline);
   if (!first) {
     return {
       ...validateNarrative(templateNarrative(payload), payload),
@@ -142,7 +155,7 @@ async function narrative(payload: ReportPayload) {
   }
   let checked = validateNarrative(first.sections, payload);
   let retried = false;
-  if (checked.dropped.length) {
+  if (checked.dropped.length && deadline - Date.now() >= RETRY_MIN_MS) {
     retried = true;
     const errors = checked.dropped.map((d) => `- "${d.sentence}" (${d.reason})`).join('\n');
     const prompt = [
@@ -151,7 +164,7 @@ async function narrative(payload: ReportPayload) {
       errors,
       'Rewrite all sections using only numbers that appear in the payload, exactly as written.',
     ].join('\n\n');
-    const second = await llm(prompt);
+    const second = await llm(prompt, deadline);
     if (second) {
       const again = validateNarrative(second.sections, payload);
       if (again.dropped.length <= checked.dropped.length) checked = again;
@@ -170,10 +183,7 @@ export async function buildReport(payload: ReportPayload, images: ReportImages) 
     return s && s.paragraphs.length ? { ...s, title } : fallback.find((x) => x.id === id)!;
   });
   const html = renderReportHtml(payload, merged, images, checked.source);
-  const id = randomUUID();
-  await mkdir(REPORT_DIR, { recursive: true });
-  await writeFile(resolve(REPORT_DIR, `${id}.html`), html, 'utf8');
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   try {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: 'load' });
@@ -187,18 +197,14 @@ export async function buildReport(payload: ReportPayload, images: ReportImages) 
         '<div style="font-size:7pt;color:#888;width:100%;padding:0 16mm;text-align:right;font-family:Segoe UI,Arial">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
       margin: { top: '18mm', bottom: '20mm', left: '16mm', right: '16mm' },
     });
-    await writeFile(resolve(REPORT_DIR, `${id}.pdf`), pdf);
+    // Returned in the response, not stored: serverless instances share no disk between requests.
+    return {
+      pdf,
+      narrativeSource: checked.source,
+      dropped: checked.dropped.length,
+      retried: checked.retried,
+    };
   } finally {
     await browser.close();
-  }
-  return { id, narrativeSource: checked.source, dropped: checked.dropped.length, retried: checked.retried };
-}
-
-export async function readReport(id: string, ext: 'pdf' | 'html'): Promise<Buffer | null> {
-  if (!/^[0-9a-f-]{36}$/.test(id)) return null;
-  try {
-    return await readFile(resolve(REPORT_DIR, `${id}.${ext}`));
-  } catch {
-    return null;
   }
 }

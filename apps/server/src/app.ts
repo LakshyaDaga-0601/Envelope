@@ -1,10 +1,22 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { env } from './env';
 import type { ReportImages, ReportPayload } from '@envelope/report';
-import { buildReport, readReport } from './report';
+import { geocode } from './geocode';
+import { RateLimiter, clientIp } from './rateLimit';
+import { buildReport } from './report';
 import { getSiteData } from './siteData';
 
 export const app = new Hono();
+
+const reportLimiter = new RateLimiter(env.reportLimit, env.reportWindowMs);
+const siteDataLimiter = new RateLimiter(env.siteDataLimit, env.reportWindowMs);
+const geocodeLimiter = new RateLimiter(20, env.reportWindowMs);
+const tooMany = (retryAfterS: number) =>
+  new Response(JSON.stringify({ error: 'rate_limited', retryAfterS }), {
+    status: 429,
+    headers: { 'Content-Type': 'application/json', 'Retry-After': String(retryAfterS) },
+  });
 
 app.get('/api/health', (c) =>
   c.json({
@@ -38,9 +50,20 @@ app.get('/api/site-data', async (c) => {
   const lat = Number(c.req.query('lat'));
   const lon = Number(c.req.query('lon'));
   const year = Number(c.req.query('year'));
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isInteger(year)) {
-    return c.json({ error: 'lat, lon and year are required' }, 400);
+  const thisYear = new Date().getUTCFullYear();
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    !Number.isInteger(year) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lon) > 180 ||
+    year < 2015 ||
+    year >= thisYear
+  ) {
+    return c.json({ error: 'lat, lon and a past year (2015 or later) are required' }, 400);
   }
+  const wait = env.rateLimits ? siteDataLimiter.take(clientIp(c.req.raw.headers)) : 0;
+  if (wait) return tooMany(wait);
   const data = await getSiteData(lat, lon, year, {
     offline: c.req.query('offline') === '1',
     refresh: c.req.query('refresh') === '1',
@@ -48,28 +71,53 @@ app.get('/api/site-data', async (c) => {
   return c.json(data);
 });
 
-/** Builds the assessment report: narrative (LLM or template) → number validator → HTML → PDF. */
-app.post('/api/report', async (c) => {
-  const body = (await c.req.json()) as { payload?: ReportPayload; images?: ReportImages };
-  if (!body.payload) return c.json({ error: 'payload is required' }, 400);
-  return c.json(await buildReport(body.payload, body.images ?? {}));
-});
+/**
+ * Builds the assessment report: narrative (LLM or template) → number validator → HTML → PDF.
+ * The PDF is the response body and narrative details travel in headers, because serverless
+ * instances keep no files between requests. Request bodies (payload and map snapshots) are
+ * capped below Vercel's 4.5 MB function limit.
+ */
+app.post(
+  '/api/report',
+  bodyLimit({
+    maxSize: 4 * 1024 * 1024,
+    onError: (c) => c.json({ error: 'payload_too_large' }, 413),
+  }),
+  async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      payload?: ReportPayload;
+      images?: ReportImages;
+    };
+    if (!body.payload?.meta || !Array.isArray(body.payload.tables))
+      return c.json({ error: 'payload is required' }, 400);
+    const wait = env.rateLimits ? reportLimiter.take(clientIp(c.req.raw.headers)) : 0;
+    if (wait) return tooMany(wait);
+    const r = await buildReport(body.payload, body.images ?? {});
+    return new Response(new Uint8Array(r.pdf), {
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'inline; filename="Envelope-assessment-report.pdf"',
+        'Cache-Control': 'no-store',
+        'X-Narrative-Source': encodeURIComponent(r.narrativeSource),
+        'X-Narrative-Dropped': String(r.dropped),
+        'X-Narrative-Retried': String(r.retried),
+      },
+    });
+  },
+);
 
-app.get('/api/report/:file', async (c) => {
-  const m = /^([0-9a-f-]{36})\.(pdf|html)$/.exec(c.req.param('file'));
-  if (!m) return c.json({ error: 'not_found' }, 404);
-  const ext = m[2] as 'pdf' | 'html';
-  const buf = await readReport(m[1]!, ext);
-  if (!buf) return c.json({ error: 'not_found' }, 404);
-  return new Response(new Uint8Array(buf), {
-    headers:
-      ext === 'pdf'
-        ? {
-            'Content-Type': 'application/pdf',
-            'Content-Disposition': 'inline; filename="Envelope-assessment-report.pdf"',
-          }
-        : { 'Content-Type': 'text/html; charset=utf-8' },
-  });
+/** Address search on the OpenStreetMap basemap (import dialog). Searches run on Enter only. */
+app.get('/api/geocode', async (c) => {
+  const q = c.req.query('q')?.trim() ?? '';
+  if (q.length < 3) return c.json({ error: 'q must have at least 3 characters' }, 400);
+  const wait = env.rateLimits ? geocodeLimiter.take(clientIp(c.req.raw.headers)) : 0;
+  if (wait) return tooMany(wait);
+  try {
+    return c.json({ results: await geocode(q), attribution: '© OpenStreetMap contributors (Nominatim)' });
+  } catch (err) {
+    console.warn('[geocode]', (err as Error).message);
+    return c.json({ error: 'geocoder_unavailable' }, 502);
+  }
 });
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404));

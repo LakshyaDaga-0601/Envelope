@@ -15,3 +15,6 @@ blob-report/
 
 # Claude Code per-user settings
 .claude/settings.local.json
+
+# Vercel build output and CLI project link
+.vercel/
